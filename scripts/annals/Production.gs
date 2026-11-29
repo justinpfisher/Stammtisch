@@ -844,6 +844,26 @@ function runAnnalsProductionIntake() {
     });
   } catch (e) { throw new Error('Private intake stopped; review account configuration privately'); }
 }
+/** Match the existing live evidence only to decide whether to send a draft hold. */
+function annalsDraftRecoveryVerifiedLive_(folder, id) {
+  try {
+    var correction = annalsFile_(folder, 'correction-approval-private.json');
+    var live = annalsRead_(folder, correction ? 'correction-live-verification-private.json' : 'auto-live-verification-private.json');
+    if (!live || live.state !== 'verified_live' || annalsFile_(folder, 'removal-private.json')) return false;
+    var saved = correction ? JSON.parse(correction.getBlob().getDataAsString('UTF-8')) : annalsRead_(folder, 'approval-private.json');
+    var entryId = 'annal-' + id.slice(0, 24);
+    if (!saved || saved.publicationState !== 'dispatch_accepted' || !saved.entry || saved.entry.id !== entryId ||
+        (correction && !Array.isArray(saved.entry.photos)) || !saved.receipt || saved.receipt.entryId !== entryId ||
+        live.contentSha256 !== saved.receipt.contentSha256 || !annalsPrivateReceiptValid_(saved.entry, saved.receipt)) return false;
+    var approvedAt = Date.parse(saved.receipt.approvedAt), verifiedAt = Date.parse(live.verifiedAt);
+    if (!Number.isFinite(approvedAt) || !Number.isFinite(verifiedAt) || approvedAt > verifiedAt || verifiedAt > Date.now()) return false;
+    var dispatch = annalsRead_(folder, correction ? 'correction-dispatch-private.json' : 'publication-dispatch-private.json');
+    if (!dispatch || dispatch.state !== 'accepted') return false;
+    var proof = annalsPublicApproval_(saved.entry, saved.receipt, annalsProps_().getProperty('ANNALS_PUBLISH_SIGNING_KEY') || '');
+    return !!proof && proof.mode === saved.approvalMode &&
+      AnnalsProduction.serial(proof) === AnnalsProduction.serial(saved.publication);
+  } catch (ignored) { return false; } // An unreadable receipt cannot suppress a notice.
+}
 function annalsResumeConsentedDrafts_(limit) {
   var p = annalsProps_(), cursor = p.getProperty('ANNALS_DRAFT_CURSOR');
   var folders = cursor ? DriveApp.continueFolderIterator(cursor) : annalsRoot_().getFolders(), done = 0, checked = 0;
@@ -869,8 +889,11 @@ function annalsResumeConsentedDrafts_(limit) {
     if (annalsFile_(folder, 'draft-private.json')) {
       var dispatched = annalsAutoAttemptSafe_(folder, id);
       if (!dispatched) {
-        if (!annalsFile_(folder, 'draft-notice-private.json')) annalsNotifyDraftReady_(folder);
-        else if (!annalsFile_(folder, 'contributor-hold-notice-private.json')) {
+        var ownerNotice = annalsFile_(folder, 'draft-notice-private.json');
+        if (ownerNotice && annalsFile_(folder, 'contributor-hold-notice-private.json')) continue;
+        if (annalsDraftRecoveryVerifiedLive_(folder, id)) continue;
+        if (!ownerNotice) annalsNotifyDraftReady_(folder);
+        else {
           // Older holds already have an owner notice. Give the verified member
           // the missing once-only status without rewriting old evidence or
           // repeating a provider or publication attempt.
