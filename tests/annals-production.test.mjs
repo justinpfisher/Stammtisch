@@ -1886,6 +1886,86 @@ test('ordinary Annals recollections and keepsakes use signed publication dispatc
   assert.equal(x.calls.ai,0);
 });
 
+function draftRecoveryNoticeFixture(){
+  const x=mock(), id='a'.repeat(64), messages=[];
+  const approvedAt='2026-10-08T23:50:00Z', verifiedAt='2026-10-09T00:10:00Z';
+  x.props.ANNALS_REVIEW_URL='https://script.google.com/macros/s/fictional-owner/exec';
+  x.props.ANNALS_PUBLISH_SIGNING_KEY='p'.repeat(40);
+  x.folder.getName=()=>id;
+  x.root.getFolders=()=>iter([x.folder]);
+  x.context.GmailApp={sendEmail:(to,subject)=>messages.push({to,subject})};
+  const put=(name,data)=>x.folder.createFile(name,JSON.stringify(data));
+  function acceptedApproval(e,reviewedBy='standing-consent-automation-v1'){
+    const consents={...permissions,photoPublication:!!e.photos};
+    const receipt={entryId:e.id,approvedAt,reviewedBy,consents,contentSha256:contentDigest(e)};
+    receipt.signature=createHmac('sha256',x.props.ANNALS_APPROVAL_KEY)
+      .update(core.serial({entry:e,receipt})).digest('hex');
+    const publication=x.context.annalsPublicApproval_(e,receipt,x.props.ANNALS_PUBLISH_SIGNING_KEY);
+    return {entry:e,receipt,publication,approvalMode:publication.mode,publicationState:'dispatch_accepted'};
+  }
+  const approved=acceptedApproval(entry());
+  const live={state:'verified_live',contentSha256:approved.receipt.contentSha256,verifiedAt};
+  put('draft-private.json',candidate());
+  put('approval-private.json',approved);
+  put('publication-dispatch-private.json',{state:'accepted'});
+  put('auto-live-verification-private.json',live);
+  return {...x,messages,put,approved,live,acceptedApproval};
+}
+
+test('scheduled recovery sends no hold notice for the exact verified-live approval',()=>{
+  for(const kind of ['original','legacy owner notice','verified correction']){
+    const x=draftRecoveryNoticeFixture();
+    if(kind==='legacy owner notice')x.put('draft-notice-private.json',{state:'sent'});
+    if(kind==='verified correction'){
+      const gallery={...entry(),title:'Invented correction',submittedAt:'2026-10-08T23:00:00Z',eventPeriod:'',
+        photos:[{sha256:'b'.repeat(64),alt:'A fictional glass.',width:800,height:600}]};
+      const corrected=x.acceptedApproval(gallery,'owner@example.test');
+      x.put('correction-approval-private.json',corrected);
+      x.put('correction-dispatch-private.json',{state:'accepted'});
+      x.put('correction-live-verification-private.json',{...x.live,contentSha256:corrected.receipt.contentSha256});
+    }
+    const originalFiles=new Map([...x.files].map(([name,file])=>[name,file.getBlob().getDataAsString()]));
+    assert.equal(x.context.annalsResumeConsentedDrafts_(2),0,kind);
+    assert.deepEqual(x.messages,[],kind);
+    assert.deepEqual(new Map([...x.files].map(([name,file])=>[name,file.getBlob().getDataAsString()])),originalFiles,kind);
+    assert.equal(x.calls.ai,0,kind);
+  }
+});
+
+test('scheduled recovery keeps the existing notices for pending or unverifiable publication',()=>{
+  const cases=[
+    ['missing live receipt',x=>x.files.delete('auto-live-verification-private.json')],
+    ['malformed live receipt',x=>x.folder.createFile('auto-live-verification-private.json','{')],
+    ['unverified live receipt',x=>x.put('auto-live-verification-private.json',{...x.live,state:'pending'})],
+    ['mismatched digest',x=>x.put('auto-live-verification-private.json',{...x.live,contentSha256:'f'.repeat(64)})],
+    ['invalid verification time',x=>x.put('auto-live-verification-private.json',{...x.live,verifiedAt:'invalid'})],
+    ['verification precedes approval',x=>x.put('auto-live-verification-private.json',{...x.live,verifiedAt:'2026-10-08T23:45:00Z'})],
+    ['missing approval',x=>x.files.delete('approval-private.json')],
+    ['pending approval',x=>x.put('approval-private.json',{...x.approved,publicationState:'approved_private_pending_publish'})],
+    ['invalid approval signature',x=>x.put('approval-private.json',{...x.approved,receipt:{...x.approved.receipt,signature:'invalid'}})],
+    ['invalid approval mode',x=>x.put('approval-private.json',{...x.approved,approvalMode:'invalid'})],
+    ['invalid public proof',x=>x.put('approval-private.json',{...x.approved,publication:{...x.approved.publication,signature:'invalid'}})],
+    ['uncertain dispatch',x=>x.put('publication-dispatch-private.json',{state:'unknown_no_retry'})],
+    ['pending correction',x=>x.put('correction-approval-private.json',{publicationState:'approved_correction_pending'})],
+    ['superseded original receipt',x=>x.put('correction-approval-private.json',x.acceptedApproval({...entry(),title:'Invented successor'}))],
+    ['pending removal',x=>x.put('removal-private.json',{state:'approved_removal_pending'})]
+  ];
+  for(const [kind,alter] of cases){
+    const x=draftRecoveryNoticeFixture();
+    alter(x);
+    assert.equal(x.context.annalsResumeConsentedDrafts_(2),0,kind);
+    assert.deepEqual(x.messages.map(m=>m.to),['owner@example.test','member1@example.test'],kind);
+    assert.equal(x.context.annalsResumeConsentedDrafts_(2),0,kind);
+    assert.equal(x.messages.length,2,kind);
+    assert.equal(x.calls.ai,0,kind);
+  }
+  const legacy=draftRecoveryNoticeFixture();
+  legacy.put('draft-notice-private.json',{state:'sent'});
+  legacy.files.delete('auto-live-verification-private.json');
+  assert.equal(legacy.context.annalsResumeConsentedDrafts_(2),0);
+  assert.deepEqual(legacy.messages.map(m=>m.to),['member1@example.test']);
+});
+
 test('persistent safe-source pre-draft holds notify owner and authenticated member exactly once without AI or replay',()=>{
   const x=mock(),messages=[],id='d'.repeat(64),oldLedger=x.props.ANNALS_BUDGET_LEDGER;
   x.props.ANNALS_ALLOWED_SENDERS='member@example.test,member2@example.test,member3@example.test,member4@example.test,member5@example.test,member6@example.test';
