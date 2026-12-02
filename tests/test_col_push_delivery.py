@@ -2,6 +2,7 @@
 import copy
 import datetime as dt
 import importlib.util
+import io
 import json
 import pathlib
 import unittest
@@ -261,14 +262,16 @@ class CoLPushTests(unittest.TestCase):
             self.assertEqual(send.call_count, 1)
 
     def test_onesignal_acknowledgements_fail_closed_on_unexpected_errors(self):
-        import io
         key = "test-only-key"
         packet = sender.payload(APP, "test-only message", "test-id", [APP])
+        no_match = ["All included players are not subscribed"]
         cases = [
             ({"id": APP}, "accepted"),
             ({"id": APP, "errors": {"invalid_player_ids": [APP]}}, "accepted_partial"),
-            ({"id": "", "recipients": 0,
-              "errors": ["All included players are not subscribed"]}, "no_recipients"),
+            ({"id": APP, "errors": {"invalid_aliases": {"external_id": ["fixture"]}}}, "accepted_partial"),
+            ({"id": "", "errors": no_match, "recipients": 0}, "no_recipients"),
+            ({"id": "", "errors": no_match}, "no_recipients"),
+            ({"id": "", "errors": no_match, "external_id": "test-id"}, "no_recipients"),
         ]
         for response, expected in cases:
             with self.subTest(response=response), mock.patch.object(
@@ -277,18 +280,65 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(sender.send(key, packet), expected)
         for response in [
             {"id": "", "recipients": 0, "errors": ["Invalid targeting"]},
-            {"id": "", "recipients": 3,
-             "errors": ["All included players are not subscribed"]},
-            {"id": "", "errors": ["All included players are not subscribed"]},
+            {"id": "", "errors": no_match, "recipients": 3},
+            {"id": "", "errors": no_match, "recipients": False},
+            {"id": "", "errors": no_match, "recipients": 0.0},
+            {"id": "", "errors": no_match, "recipients": None},
+            {"id": "", "errors": no_match, "external_id": "other-request"},
+            {"id": "", "errors": no_match, "unexpected": True},
+            {"id": "fixture malformed identifier"},
+            {"id": "aaaaaaaa-bbbb-7ccc-8ddd-eeeeeeeeeeee"},
+            {"id": "aaaaaaaa-bbbb-4ccc-0ddd-eeeeeeeeeeee"},
+            {"id": [APP]},
+            {"id": APP, "errors": ["fixture unexpected provider details"]},
+            {"id": APP, "errors": {"fixture unknown": [APP]}},
             {"errors": ["Other provider failure"]},
             {"id": None},
             {},
+            [],
         ]:
             with self.subTest(response=response), mock.patch.object(
                     sender, "urlopen", return_value=io.BytesIO(
                         json.dumps(response).encode("utf-8"))):
-                with self.assertRaisesRegex(RuntimeError, "Unexpected OneSignal response"):
+                with self.assertRaisesRegex(sender.OneSignalUnknownResponse, "Unexpected OneSignal response"):
                     sender.send(key, packet)
+        with mock.patch.object(sender, "urlopen", return_value=io.BytesIO(b"fixture non-JSON provider data")):
+            with self.assertRaises(sender.OneSignalUnknownResponse) as error:
+                sender.send(key, packet)
+            self.assertNotIn("fixture", str(error.exception))
+
+    def test_pending_pair_can_advance_only_after_a_definitive_first_result(self):
+        state = self.state(DATA)
+        state["pending"] = {"digest": sender.digest(DATA), "commit": COMMIT,
+                            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "events": [
+            {"title": "Fictional alert", "message": "Fictional event", "url": sender.LINK,
+             "event_id": f"fictional-event-{index}", "idempotency_key": f"fictional-key-{index}", "result": None}
+            for index in range(2)
+        ]}
+
+        with mock.patch.object(sender.verify, "same_public_register", return_value=True):
+            for receipt, exception in [
+                ({"id": "invalid fixture ID"}, sender.OneSignalUnknownResponse),
+                ({"id": APP, "errors": {"invalid_player_ids": [APP]}}, sender.OneSignalPartialDelivery),
+            ]:
+                with self.subTest(receipt=receipt), mock.patch.object(
+                        sender, "urlopen", return_value=io.BytesIO(json.dumps(receipt).encode())) as network:
+                    ledger = FakeLedger(state)
+                    with self.assertRaises(exception):
+                        sender.live(DATA, COMMIT, APP, "fixture", ledger)
+                    network.assert_called_once()
+                    self.assertEqual(ledger.updates, [])
+                    self.assertEqual(sender.parse(ledger.record["body"])["pending"], state["pending"])
+
+            receipts = [{"id": "", "errors": ["All included players are not subscribed"]}, {"id": APP}]
+            with mock.patch.object(sender, "urlopen", side_effect=[
+                    io.BytesIO(json.dumps(receipt).encode()) for receipt in receipts]) as network:
+                ledger = FakeLedger(state)
+                self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "accepted")
+                self.assertEqual([json.loads(call.args[0].data)["idempotency_key"]
+                                  for call in network.call_args_list], ["fictional-key-0", "fictional-key-1"])
+                self.assertEqual(ledger.updates[0]["pending"]["events"][0]["result"], "no_recipients")
+                self.assertIsNone(sender.parse(ledger.record["body"])["pending"])
 
     def test_pilot_does_not_report_success_without_subscribed_devices(self):
         import os
@@ -315,7 +365,7 @@ class CoLPushTests(unittest.TestCase):
                 sender, "configuration", return_value=APP), mock.patch.object(
                 sender, "send", return_value="accepted_partial"), mock.patch.object(
                 sys, "argv", ["col-push-delivery.py", "--action", "pilot-test"]):
-            with self.assertRaisesRegex(RuntimeError, "not accepted for all test devices"):
+            with self.assertRaisesRegex(sender.OneSignalPartialDelivery, "not accepted for all test devices"):
                 sender.main()
 
 
