@@ -100,6 +100,27 @@ class SchedulerTests(unittest.TestCase):
         self.api.record(age=60)
         self.assertEqual("dispatched", self.tick())
 
+    def test_hourly_slot_counts_native_dispatch_time(self):
+        self.state["lastRequestedFingerprint"] = A
+        for delay in (3, 179):
+            with self.subTest(delay=delay):
+                self.api.record("1" * 32)
+                self.api.history[0]["created_at"] = (NOW + timedelta(seconds=delay)).isoformat()
+                self.assertEqual("unchanged", self.tick(now=NOW + timedelta(minutes=50)))
+                self.assertEqual("dispatched", self.tick(now=NOW + timedelta(minutes=60)))
+                self.state["pending"] = None
+        self.assertEqual(2, len(self.api.sent))
+
+    def test_newer_cron_run_retains_its_own_hourly_deadline(self):
+        self.state["lastRequestedFingerprint"] = A
+        self.api.record("1" * 32, age=65)
+        native = self.api.history[0]
+        self.api.record(age=59)
+        self.api.history.append(native)
+        self.assertEqual("unchanged", self.tick())
+        self.assertFalse(self.api.sent)
+        self.assertEqual("dispatched", self.tick(now=NOW + timedelta(minutes=1)))
+
     def test_pause_and_active_run(self):
         self.api.active = False
         self.assertEqual("paused", self.tick())

@@ -29,8 +29,10 @@ FIELDS = ("spreadsheetId,properties(title,locale,timeZone),namedRanges,"
           "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)),"
           "merges,data(startRow,startColumn,rowData(values(userEnteredValue))))")
 HOUR = 3600
+NATIVE_DISPATCH_ALLOWANCE = 180  # Windows task ExecutionTimeLimit.
 HEX = re.compile(r"^[a-f0-9]{64}$")
 REQUEST = re.compile(r"^[a-f0-9]{32}$")
+NATIVE_RUN_TITLE = re.compile(r"CoL GMKtec [a-f0-9]{32}")
 
 
 def instant(value):
@@ -187,8 +189,14 @@ def tick(api, source, state, save, now):
         save(state)
     if any(r["status"] != "completed" for r in runs):
         return "in-progress"
-    latest = max((instant(r["created_at"]) for r in runs), default=None)
-    due = latest is None or (now - latest).total_seconds() >= HOUR
+    latest = max(runs, key=lambda run: instant(run["created_at"]), default=None)
+    interval = HOUR
+    if (latest and latest["event"] == "workflow_dispatch"
+            and NATIVE_RUN_TITLE.fullmatch(latest["display_title"])):
+        # GitHub records creation after the native tick begins. That delay can move
+        # an hourly reconciliation to the next ten-minute slot.
+        interval -= NATIVE_DISPATCH_ALLOWANCE
+    due = latest is None or (now - instant(latest["created_at"])).total_seconds() >= interval
     try:
         digest = source()
         if not HEX.fullmatch(digest):
