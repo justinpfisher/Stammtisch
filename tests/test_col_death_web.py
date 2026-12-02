@@ -57,6 +57,25 @@ class WebResearchTests(unittest.TestCase):
         quote = "Fictional Sample died on Nov. 10, 2026."
         self.assertTrue(web.death_matches(article(quote), NAME, DEATH, quote))
 
+    def test_conflicting_explicit_dates_cannot_use_weekday_or_partial_fallback(self):
+        for quote in ("Fictional Sample died on November 10, 2025.",
+                      "Fictional Sample died on November 9, 2026; the funeral will be Tuesday.",
+                      "Fictional Sample died on November 10, 2025, a Tuesday."):
+            with self.subTest(quote=quote):
+                self.assertFalse(web.death_matches(article(quote), NAME, DEATH, quote))
+        page = article("Fictional Sample died on November 10, 2025.")
+        self.assertFalse(web.death_matches(page, NAME, DEATH, "Fictional Sample died on November 10"))
+
+    def test_selected_person_must_be_deceased_not_a_relative(self):
+        for quote in ("Fictional Sample said his mother died on November 10, 2026.",
+                      "Fictional Sample's brother died on November 10, 2026.",
+                      "Fictional Sample announced that another actor died Tuesday."):
+            with self.subTest(quote=quote):
+                self.assertFalse(web.death_matches(article(quote), NAME, DEATH, quote))
+        self.assertFalse(web.identity_matches(
+            article("Fictional Sample said his mother was born on March 14, 1933."),
+            NAME, BORN, "Fictional Sample said his mother was born on March 14, 1933."))
+
     def test_syndicated_copy_is_not_independent(self):
         pages = {BIO: article(BIRTH), URL1: article(QUOTE, author="Reuters"),
                  URL2: article(QUOTE, author="Reuters")}

@@ -194,35 +194,81 @@ def checked_quote(page, name, quote):
 
 def identity_matches(page, name, born, quote):
     q = checked_quote(page, name, quote)
-    return bool(q and re.search(r"\b(?:born|birth)\b", q)
-                and any(has_phrase(q, form) for form in date_forms(date.fromisoformat(born))))
+    if not q:
+        return False
+    # The identity statement must describe the selected person, not a relative.
+    subject = re.escape(norm(name)) + r" (?:was )?born (?:on )?"
+    return any(re.search(r"(?:^| )" + subject + re.escape(form) + r"(?:$| )", q)
+               for form in date_forms(date.fromisoformat(born)))
+
+
+MONTHS = {norm(date(2000, m, 1).strftime(fmt)): m
+          for m in range(1, 13) for fmt in ("%B", "%b")}
+MONTH_PATTERN = "|".join(sorted(MONTHS, key=len, reverse=True))
+WEEKDAYS = {date(2000, 1, 3 + i).strftime("%A").lower(): i for i in range(7)}
+
+
+def event_date(tail, published):
+    """Parse only date language immediately attached to the named death event."""
+    # Always consume an explicit year before considering a relative date.
+    iso = re.match(r"(\d{4}) (\d{1,2}) (\d{1,2})(?: |$)", tail)
+    if iso:
+        y, m, d = map(int, iso.groups())
+        return date(y, m, d)
+    first = re.match(r"(" + MONTH_PATTERN + r") (\d{1,2})(?: (\d{4}))?(?: |$)", tail)
+    second = re.match(r"(\d{1,2}) (" + MONTH_PATTERN + r")(?: (\d{4}))?(?: |$)", tail)
+    if first or second:
+        if first:
+            m, d, y = first.groups()
+        else:
+            d, m, y = second.groups()
+        if y is None and published is None:
+            return None
+        return date(int(y) if y else published.year, MONTHS[m], int(d))
+    if published is None:
+        return None
+    weekday = re.match(r"(" + "|".join(WEEKDAYS) + r")(?: |$)", tail)
+    if weekday:
+        from datetime import timedelta
+        return published - timedelta(days=(published.weekday()-WEEKDAYS[weekday.group(1)]) % 7)
+    if re.match(r"(?:today|this morning|this afternoon|this evening)(?: |$)", tail):
+        return published
+    if re.match(r"yesterday(?: |$)", tail):
+        from datetime import timedelta
+        return published - timedelta(days=1)
+    return None
 
 
 def death_matches(page, name, actual, quote):
     q = checked_quote(page, name, quote)
-    if not q or not DEATH.search(q):
+    if not q:
         return False
     day = date.fromisoformat(actual)
     published = next(iter(page.published)) if len(page.published) == 1 else None
     if page.published and any(d < day for d in page.published):
         return False
-    # Require the date language near the death statement, not a page-wide date.
-    contexts = [q[max(0, m.start()-70):m.end()+100] for m in DEATH.finditer(q)]
-    if any(has_phrase(c, f) for c in contexts for f in date_forms(day)):
-        return True
-    if published is None or not 0 <= (published-day).days <= 6:
+    # Require the selected person as the grammatical subject. No title-only
+    # inference, pronouns, relatives, or a nearby unrelated death/date.
+    subject = re.escape(norm(name))
+    event = re.compile(r"(?:^| )" + subject +
+                       r" (?:has died|died|passed away)(?: on)? ")
+    if not event.search(q):
         return False
-    if published.year == day.year and any(has_phrase(c, f) for c in contexts
-                                         for f in date_forms(day, False)):
-        return True
-    gap = (published-day).days
-    relative = {day.strftime("%A").lower()}
-    if gap == 0:
-        relative.update(("today", "this morning", "this afternoon", "this evening"))
-    if gap == 1:
-        relative.add("yesterday")
-    return any(has_phrase(c, f) for c in contexts for f in relative)
-
+    body = norm(" ".join(page.body))
+    # Parse the actual text, not just the model's potentially truncated quote.
+    # Every occurrence of the checked quotation must support the same date.
+    found = []
+    for match in re.finditer(r"(?:^| )" + re.escape(q) + r"(?: |$)", body):
+        offset = match.start() + (1 if match.group().startswith(" ") else 0)
+        for verb in event.finditer(q):
+            pos = offset + verb.end()
+            try:
+                found.append(event_date(body[pos:pos+150], published))
+            except ValueError:
+                return False
+        if UNCERTAIN.search(body[max(0, offset-80):offset+len(q)+80]):
+            return False
+    return bool(found and all(d == day for d in found))
 
 def original_publisher(url, page):
     label = publisher(url)
