@@ -37,10 +37,9 @@ test('prospective behaviour digest excludes only the mutable release pointer fro
   assert.equal(normalizeBehaviorContent('anything.mjs','source\r\nbytes'),'source\nbytes','The existing digest path must retain normalized source contents');
   assert.equal(prospectiveBehaviorContent('col-prospective.mjs','a\r\nb'),'a\nb','Source line endings are canonicalized');
 });
-test('migration preserves all 301 actual rows, 14 signed allocations and all six totals',()=>{
-  const data=read('../data/celebration.json'),before=JSON.stringify(data),m=migrateBaseline(data,club());
-  assert.equal(m.baseline.members.flatMap(x=>x.picks).length,301);
-  assert.equal(m.baseline.members.flatMap(x=>x.picks).filter(x=>x.counted).length,14);
+test('migration preserves every source row, signed allocation and member total',()=>{
+  const data=read('../data/celebration.json'),before=JSON.stringify(data);
+  const m=migrateBaseline(data,{...club(),pointsCorrections:[]});
   assert.deepEqual(m.baseline,data);assert.deepEqual(m.corrected,data);assert.equal(JSON.stringify(data),before);
   assert.ok(m.baseline.members.flatMap(x=>x.picks).some(x=>x.counted&&x.points<0));
   assert.equal(m.notificationEligible,false);

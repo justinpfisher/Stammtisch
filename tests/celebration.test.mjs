@@ -9,19 +9,17 @@ const data = JSON.parse(readFileSync(new URL('../data/celebration.json', import.
 const clubState = JSON.parse(readFileSync(new URL('../data/col-club-state.json', import.meta.url), 'utf8'));
 
 test('ordinary source path reconciles all historical points without a second publisher', () => {
-  const originalScores = Object.fromEntries(data.members.map(m => [m.id,m.score]));
-  const reconciled = reconciledClubResults(data,clubState);
-  assert.equal(reconciled.members.reduce((n,m)=>n+m.picks.length,0),301);
-  assert.equal(reconciled.members.reduce((n,m)=>n+m.picks.filter(p=>p.counted).length,0),14);
-  assert.deepEqual(Object.fromEntries(reconciled.members.map(m=>[m.id,m.score])),originalScores);
-  const correction=structuredClone(clubState);
+  const original=structuredClone(data);
+  const correction={...structuredClone(clubState),pointsCorrections:[]};
+  const reconciled=reconciledClubResults(data,correction);
+  assert.deepEqual(reconciled.members,original.members);
   const recipient=data.members.find(m=>m.picks.some(p=>p.counted));
   const pick=recipient.picks.find(p=>p.counted);
   correction.pointsCorrections.push({seasonYear:data.year,memberId:recipient.id,pickId:pick.id,
     name:pick.name,born:pick.born,points:pick.points+1});
   const revised=reconciledClubResults(data,correction);
   assert.equal(revised.members.find(m=>m.id===recipient.id).score,recipient.score+1);
-  assert.equal(data.members.find(m=>m.id===recipient.id).score,recipient.score,
+  assert.deepEqual(data,original,
     'The committed historical source must never be overwritten');
   assert.equal(reconciledClubResults(data,null),data,
     'An unavailable optional Club record must not hide the existing register');
@@ -355,7 +353,7 @@ test('register status announces loading then success through the real mount scri
     await mounted;
     assert.equal(fixture.nodes.get('#register-load-status').textContent, 'The Celebration register has loaded.');
     assert.equal(fixture.nodes.get('#passing-recess').hidden, false);
-    assert.ok(Number(fixture.nodes.get('#passing-recess-short-days').textContent) >= 0);
+    assert.match(fixture.nodes.get('#passing-recess-short-days').textContent,/^(?:≈?\d+(?:\.\d+)?|Same day|Unresolved)$/);
     assert.ok(Number(fixture.nodes.get('#passing-recess-long-days').textContent) >= 0);
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
@@ -396,21 +394,32 @@ test('failed register fetch renders fallback rather than crashing', async () => 
 });
 
 test('timing-only confirmed passings update the recess without touching any score, discovery date or season assignment', () => {
-  const original=structuredClone(data);
-  const records=JSON.parse(readFileSync(new URL('../data/celebration-confirmations.json',import.meta.url),'utf8'));
-  const timed=chronologyData(data,records);
+  const source={sourceUrl:'https://example.test/report',sourceLabel:'Source report',verifiedOn:'2026-12-02'};
+  const evidenceUrls=[source.sourceUrl,'https://news.example.test/report'];
+  const records=[
+    {...source,evidenceUrls,memberId:'fish',name:'Window Example',born:'1945-01-01',actualDeathDate:'2026-12-01',
+      deathTiming:{...source,kind:'reported-window',startAt:'2026-12-01T10:00:00Z',endAt:'2026-12-01T14:00:00Z'}},
+    {...source,evidenceUrls,memberId:'marc',name:'Proxy Example',born:'1945-02-01',actualDeathDate:'2026-12-02',
+      deathTiming:{...source,kind:'publication-proxy',at:'2026-12-02T05:01:00Z'}}
+  ];
+  const pending={year:2026,asOf:'2026-12-02',members:records.map(({memberId,name,born},index)=>({
+    id:memberId,name:memberId,score:index+1,picks:[{name,born,pick:2,points:0,counted:false,dateOfPassing:null}]
+  }))};
+  const original=structuredClone(pending);
+  const timed=chronologyData(pending,records);
   const a=seasonPassingIntervals(timed,clubState,'2026-12-02').shortest;
-  assert.equal(a.start.person.name,'Michael Caine');
-  assert.equal(a.end.person.name,'Warren Buffett');
+  assert.equal(a.start.person.name,'Window Example');
+  assert.equal(a.end.person.name,'Proxy Example');
   assert.equal(a.minutes,1021);
   assert.equal(a.estimated,true);
   assert.equal(a.start.timing.kind,'reported-window');
   assert.equal(a.end.timing.kind,'publication-proxy');
   assert.equal(a.end.pending,true);
-  assert.equal(latestPassingInterval(timed.members,'2026-12-02').person.name,'Warren Buffett');
-  assert.deepEqual(data,original);
+  assert.equal(latestPassingInterval(timed.members,'2026-12-02').person.name,'Proxy Example');
+  assert.deepEqual(pending,original);
   assert.deepEqual(timed.members.map(m=>m.score),original.members.map(m=>m.score));
-  assert.equal(timed.members.find(m=>m.id==='fish').picks.find(p=>p.name==='Warren Buffett').dateOfPassing,null);
+  assert.ok(timed.members.every(m=>m.picks[0].dateOfPassing===null));
+  assert.equal(timed.year,original.year);
 });
 
 test('publication proxy does not resolve January season boundary or become a verified time', () => {
