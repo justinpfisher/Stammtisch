@@ -70,7 +70,21 @@ def known_passings(data):
                   if any(reported(p) for _, p in entries))
 
 
-def event_notifications(before, after, seen, not_before):
+def retained_evidence(member_id, pick, confirmations):
+    evidence = sync.verified_evidence(pick)
+    if evidence:
+        return evidence
+    for record in confirmations:
+        if (record.get("memberId"), record.get("name"), record.get("born")) == (
+            member_id, pick["name"], pick["born"]
+        ):
+            evidence = sync.verified_evidence(pick, record)
+            if evidence:
+                return evidence
+    return None
+
+
+def event_notifications(before, after, seen, not_before, confirmations=()):
     """One packet per newly recorded person, never score deltas or estimated values.
 
     Counted source rows are the Sheet's actual allocations, already reconciled
@@ -96,7 +110,7 @@ def event_notifications(before, after, seen, not_before):
         discovered = next(iter(dates))
         if discovered < not_before or discovered > after["asOf"]:
             continue
-        evidence = [sync.verified_evidence(p) for _, p in entries]
+        evidence = [retained_evidence(m["id"], p, confirmations) for m, p in entries]
         evidence = [e for e in evidence if e]
         deaths = {e["actualDeathDate"] for e in evidence}
         if len(deaths) != 1:
@@ -269,7 +283,7 @@ def seed_state(current, commit):
             "last_result": "seeded"}
 
 
-def live(current, commit, app_id, api_key, ledger):
+def live(current, commit, app_id, api_key, ledger, confirmations=()):
     current_hash = digest(current)
     issue = ledger.find()
     state = parse(issue["body"]) if issue else None
@@ -292,7 +306,8 @@ def live(current, commit, app_id, api_key, ledger):
         raise RuntimeError("New publication superseded an unacknowledged push; review before retry")
     if pending is None:
         previous = historical(state.get("last_commit"))
-        events = event_notifications(previous, current, set(state["seen_events"]), state["not_before"])
+        events = event_notifications(previous, current, set(state["seen_events"]), state["not_before"],
+                                     confirmations=confirmations)
         if not events:
             # Keep undecided new events eligible when their allocations become
             # confirmed. Do not advance the baseline past an unfinished event.
@@ -353,9 +368,10 @@ def main():
     if os.getenv("COL_PUSH_LIVE_APPROVED") != "true" or args.action == "pilot-test":
         raise ValueError("Public CoL push has not been separately approved")
     current = json.loads((ROOT / "data/celebration.json").read_text(encoding="utf-8"))
+    confirmations = json.loads((ROOT / "data/celebration-confirmations.json").read_text(encoding="utf-8"))
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     state = Ledger(os.getenv("GITHUB_REPOSITORY", ""), os.getenv("GH_TOKEN", ""))
-    print("CoL push result: " + live(current, commit, app_id, secret, state))
+    print("CoL push result: " + live(current, commit, app_id, secret, state, confirmations=confirmations))
     return 0
 
 
