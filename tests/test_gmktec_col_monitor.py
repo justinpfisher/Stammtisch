@@ -125,6 +125,26 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual("unchanged", self.tick())
         self.assertEqual("dispatched", self.tick(now=NOW + timedelta(minutes=60)))
 
+    def test_due_reconciliation_survives_local_source_failure(self):
+        self.state["lastRequestedFingerprint"] = A
+        self.api.record(age=60)
+
+        def failed_source():
+            raise TimeoutError()
+
+        self.assertEqual("reconciliation-dispatched-probe-failed",
+                         m.tick(self.api, failed_source, self.state,
+                                lambda s: self.saved.append(copy.deepcopy(s)), NOW))
+        self.assertIsNone(self.state["pending"]["fingerprint"])
+        self.api.record(self.api.sent[0])
+        self.assertEqual("unchanged", self.tick())
+        self.assertEqual(A, self.state["lastRequestedFingerprint"])
+        self.assertEqual(1, len(self.api.sent))
+        with self.assertRaises(TimeoutError):
+            m.tick(self.api, failed_source, self.state,
+                   lambda s: self.saved.append(copy.deepcopy(s)), NOW)
+        self.assertEqual(1, len(self.api.sent))
+
     def test_skipped_attempt_does_not_consume_observation(self):
         self.tick()
         self.api.record(self.api.sent[0], conclusion="skipped")

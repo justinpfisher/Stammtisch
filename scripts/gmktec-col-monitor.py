@@ -143,7 +143,8 @@ def load_state(path):
         raise ValueError("Invalid observation state")
     pending = state["pending"]
     if pending is not None:
-        if not REQUEST.fullmatch(pending["request"]) or not HEX.fullmatch(pending["fingerprint"]):
+        if not REQUEST.fullmatch(pending["request"]) or (pending["fingerprint"] is not None and
+                not HEX.fullmatch(pending["fingerprint"])):
             raise ValueError("Invalid pending request")
         instant(pending["at"])
         if pending["runId"] is not None and (type(pending["runId"]) is not int or pending["runId"] <= 0):
@@ -180,17 +181,24 @@ def tick(api, source, state, save, now):
         # A completed attempt (even a safe validation hold) consumes this
         # observation, NOT the publication baseline. Reconcile again hourly.
         # A pause-skipped run does not consume the observation.
-        if matches[0]["conclusion"] != "skipped":
+        if matches[0]["conclusion"] != "skipped" and pending["fingerprint"] is not None:
             state["lastRequestedFingerprint"] = pending["fingerprint"]
         state["pending"] = None
         save(state)
     if any(r["status"] != "completed" for r in runs):
         return "in-progress"
-    digest = source()
-    if not HEX.fullmatch(digest):
-        raise ValueError("Invalid observation")
     latest = max((instant(r["created_at"]) for r in runs), default=None)
     due = latest is None or (now - latest).total_seconds() >= HOUR
+    try:
+        digest = source()
+        if not HEX.fullmatch(digest):
+            raise ValueError("Invalid observation")
+    except Exception:
+        # A failed local read must not defeat an otherwise due independent
+        # hosted reconciliation. Do not acknowledge any source fingerprint.
+        if not due:
+            raise
+        digest = None
     if not due and state["lastRequestedFingerprint"] == digest:
         return "unchanged"
     # Persist intent before sending. A crash/timeout is ambiguous, so later
@@ -202,7 +210,7 @@ def tick(api, source, state, save, now):
     run_id = api.dispatch(request_id)
     state["pending"]["runId"] = run_id
     save(state)
-    return "dispatched"
+    return "dispatched" if digest is not None else "reconciliation-dispatched-probe-failed"
 
 
 def main():
@@ -235,6 +243,8 @@ def main():
         result = tick(api, observe, state, lambda value: save_state(path, value),
                       datetime.now(timezone.utc))
         print(f"CoL scheduler: {result}")
+        if result == "reconciliation-dispatched-probe-failed":
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
