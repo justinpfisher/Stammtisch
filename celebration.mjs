@@ -191,7 +191,12 @@ export function latestPassingInterval(members, todayKey = torontoDayKey()) {
       (b.person.timing?.ms??-Infinity)-(a.person.timing?.ms??-Infinity) || a.person.name.localeCompare(b.person.name));
   if (!entries.length) return null;
   const { person, date, verified } = entries[0];
-  return { person, date, verified, days: (today - utcDay(date)) / 86400000 };
+  const sameDay=entries.filter(entry=>entry.date===date);
+  const orderUnresolved=sameDay.length>1 &&
+    (sameDay.some(entry=>!entry.person.timing) ||
+     new Set(sameDay.map(entry=>entry.person.timing?.ms)).size!==sameDay.length);
+  return { person, date, verified, days: (today - utcDay(date)) / 86400000,
+    orderUnresolved };
 }
 
 
@@ -369,10 +374,11 @@ export async function mountCelebration() {
     document.querySelector('#passing-recess-days').textContent = String(recess.days);
     document.querySelector('#passing-recess-unit').textContent = recess.days === 1 ? 'day' : 'days';
     document.querySelector('#passing-recess-date').textContent = recess.verified
-      ? `Latest verified passing: ${dateLabel(recess.date)} · ${recess.person.name}${recess.person.timing?' ('+timingLabel(recess.person.timing)+')':''}${recess.person.chronologyPending?' · Club score pending':''}.`
+      ? (recess.orderUnresolved?`Latest verified passing date: ${dateLabel(recess.date)} · same-day order unresolved.`:`Latest verified passing: ${dateLabel(recess.date)} · ${recess.person.name}${recess.person.timing?' ('+timingLabel(recess.person.timing)+')':''}${recess.person.chronologyPending?' · Club score pending':''}.`)
       : `Latest Club entry: ${dateLabel(recess.date)} (actual date unverified).`;
     const link=document.querySelector('#passing-recess-link');
-    if(recess.person.chronologyPending&&httpsSource(recess.person.actualDeathSource?.sourceUrl)){
+    if(recess.orderUnresolved){link.href='#commemorations';link.textContent='View commemorations';}
+    else if(recess.person.chronologyPending&&httpsSource(recess.person.actualDeathSource?.sourceUrl)){
       link.href=recess.person.actualDeathSource.sourceUrl;
       link.textContent='View verified report';
       link.target='_blank';
@@ -403,14 +409,15 @@ export async function mountCelebration() {
       qualifier=' · order and elapsed time unresolved';
     }else if(Number.isFinite(interval.minutes)){
       const hours=interval.minutes>=60;
-      const n=hours?Math.round(interval.minutes/60*10)/10:Math.max(1,Math.round(interval.minutes));
+      const window=interval.start.timing.kind==='reported-window'||interval.end.timing.kind==='reported-window';
+      const n=hours?(window?Math.round(interval.minutes/60):Math.round(interval.minutes/60*10)/10):Math.max(1,Math.round(interval.minutes));
       count.textContent=(interval.estimated?'≈':'')+String(n);
       unit.textContent=hours?(n===1?'hour':'hours'):(n===1?'minute':'minutes');
       qualifier=' · '+timingLabel(interval.start.timing)+' / '+timingLabel(interval.end.timing);
       if(interval.estimated)qualifier+=' · provisional order, not confirmed death interval';
     }else{
       count.textContent=String(interval.days);unit.textContent=interval.days===1?'day':'days';
-      qualifier=' · calendar dates only';
+      qualifier=' · calendar dates only (approximate gap)';
     }
     document.querySelector('#passing-recess-short-detail').textContent =
       dateLabel(interval.start.date) + ' – ' + dateLabel(interval.end.date) +

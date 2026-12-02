@@ -136,9 +136,10 @@ class TimingArticle(HTMLParser):
 
 # Only unambiguous locations explicitly attached to the death statement.
 # Otherwise retain a publication proxy, never the outlet's assumed timezone.
-DEATH_ZONES = {"london": "Europe/London", "toronto": "America/Toronto",
-               "new york": "America/New_York", "los angeles": "America/Los_Angeles",
-               "omaha": "America/Chicago", "paris": "Europe/Paris"}
+DEATH_ZONES = {"london england": "Europe/London", "london united kingdom": "Europe/London",
+               "london uk": "Europe/London", "toronto ontario": "America/Toronto",
+               "new york city": "America/New_York", "los angeles california": "America/Los_Angeles",
+               "omaha nebraska": "America/Chicago", "paris france": "Europe/Paris"}
 
 
 def article_timing(raw, name, actual, url):
@@ -173,6 +174,17 @@ def article_timing(raw, name, actual, url):
             local_zone = ZoneInfo(DEATH_ZONES[locs[0]])
             if published is None or published.astimezone(local_zone).date() != day:
                 continue
+            clock = re.match(r"(?:(?:on )?" + weekday +
+                             r" )?at (?:about |around |approximately )?(\d{1,2})(?: (\d{2}))? (a m|p m|am|pm)(?: |$)", tail)
+            if clock:
+                hour, minute = int(clock.group(1)), int(clock.group(2) or 0)
+                if 1 <= hour <= 12 and minute < 60:
+                    hour = hour % 12 + (12 if clock.group(3).replace(" ", "") == "pm" else 0)
+                    stamp = datetime.combine(day, datetime.min.time(), tzinfo=local_zone).replace(hour=hour, minute=minute)
+                    # Ambiguous/nonexistent local times during DST transitions
+                    # cannot be promoted even as a reported-clock estimate.
+                    if stamp.utcoffset() == stamp.replace(fold=1).utcoffset() and stamp <= published:
+                        return {"kind": "reported-time", "at": stamp.isoformat(), **provenance}
             phrase = re.match(r"(?:(?:on )?" + weekday + r"|this) (morning|afternoon|evening)\b", tail)
             if phrase:
                 hours = {"morning": (0, 12), "afternoon": (12, 18), "evening": (18, 24)}
