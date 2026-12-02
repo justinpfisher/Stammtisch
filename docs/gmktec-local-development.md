@@ -8,7 +8,8 @@
 | --- | --- | --- |
 | Interactive editing, Codex opened on the local checkout, Python/Node regression checks, browser preview | **GMKtec M6 Ultra, Windows 11** (preferred) | Reuses the existing local development machine without consuming GitHub-hosted CI minutes |
 | Pull-request regression checks, especially when GMKtec is not available | **GitHub-hosted `ubuntu-latest`** | Independently checks proposed changes |
-| Hourly spreadsheet monitoring, verified website publication and Pages builds | **GitHub-hosted** | Runs even if the GMKtec is offline |
+| Ten-minute CoL source-change probe and hourly reconciliation dispatch (approved; installation not yet verified) | **GMKtec Windows Task Scheduler** | [Bounded local monitoring](gmktec-col-monitor.md), no self-hosted runner |
+| Full spreadsheet validation, verified website publication and Pages builds | **GitHub-hosted** | Retains its hourly scheduled fallback even if GMKtec is offline |
 | OneSignal notification delivery | **GitHub-hosted** | Does not depend on a home PC being online |
 
 Do **not** attach this **public** repository to a GMKtec GitHub Actions self-hosted runner. GitHub advises against self-hosted runners in public repositories because untrusted pull requests can execute code on the runner. The physical GMKtec is also used by Comparative and LCRS, which have separate project identities and directories. Do not route Stammtisch Actions jobs to either project runner or share their credentials.

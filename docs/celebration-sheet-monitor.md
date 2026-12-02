@@ -11,7 +11,9 @@
 
 # Celebration Sheet monitor
 
-The Google Sheets monitor remains GitHub-only and **read-only toward the Celebration Google Sheet**. When publishing is enabled, a separate guarded step can update the website's two public data files and request a GitHub Pages build. The Sheet is never changed. Access uses Sheets `spreadsheets.get` with `includeGridData=true` and a service account restricted to `spreadsheets.readonly`.
+**Approved cadence update, 1 December 2026:** [GMKtec ten-minute change detection and hourly reconciliation](gmktec-col-monitor.md) is the approved next operational configuration. GitHub remains the only publisher and retains its best-effort hourly fallback. Local installation and real-edit qualification must be evidenced before reporting the ten-minute route live.
+
+The full Google Sheets monitor and publisher remain GitHub-hosted and **read-only toward the Celebration Google Sheet**. When publishing is enabled, a separate guarded step can update the website's two public data files and request a GitHub Pages build. The Sheet is never changed. Access uses Sheets `spreadsheets.get` with `includeGridData=true` and a service account restricted to `spreadsheets.readonly`.
 
 The monitor compares tabs by stable Google Sheet ID, so a tab rename is an alert rather than a delete/add pair. It compares entered values and formulas, notes, user-entered and effective formats, merged ranges, row and column properties, conditional formats, validations, and tab properties. It also tracks named ranges, banding, charts, filter views, protected ranges, slicers, tables, and developer metadata. It deliberately excludes effective values and displayed values from comparison, so formula recalculation such as `TODAY()` aging does not alert. The Sheets API does not provide a complete equivalent of all drawing-layer or embedded-image content; this monitor does not replace an XLSX visual/avatar comparison.
 

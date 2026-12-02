@@ -1,0 +1,156 @@
+import copy
+import importlib.util
+import pathlib
+import unittest
+from datetime import datetime, timedelta, timezone
+
+MODULE = pathlib.Path(__file__).parents[1] / "scripts" / "gmktec-col-monitor.py"
+SPEC = importlib.util.spec_from_file_location("gmktec_monitor", MODULE)
+m = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(m)
+
+NOW = datetime(2026, 12, 2, 4, 40, tzinfo=timezone.utc)
+A, B = "a" * 64, "b" * 64
+
+
+def workbook():
+    return {"spreadsheetId": m.monitor.DEFAULT_SHEET_ID,
+            "sheets": [{"properties": {"sheetId": 1, "title": "fixture"},
+                        "data": [{"rowData": [{"values": [
+                            {"userEnteredValue": {"formulaValue": "=TODAY()"},
+                             "effectiveValue": {"numberValue": 123}},
+                            {"userEnteredValue": {"numberValue": 0}}]}]}]}]}
+
+
+class FakeAPI:
+    def __init__(self):
+        self.active = True
+        self.history = []
+        self.sent = []
+        self.fail = False
+
+    def enabled(self):
+        return self.active
+
+    def runs(self):
+        return self.history
+
+    def dispatch(self, request):
+        self.sent.append(request)
+        if self.fail:
+            raise TimeoutError()
+        return 100
+
+    def record(self, request=None, status="completed", conclusion="success", age=5):
+        self.history = [{"id": 100, "event": "workflow_dispatch" if request else "schedule",
+                         "display_title": f"CoL GMKtec {request}" if request else "ordinary",
+                         "status": status, "conclusion": conclusion,
+                         "created_at": (NOW - timedelta(minutes=age)).isoformat()}]
+
+
+class ProbeTests(unittest.TestCase):
+    def test_formula_and_literal_edits_detected_but_not_recalc(self):
+        raw = workbook()
+        old = m.fingerprint(raw)
+        cells = raw["sheets"][0]["data"][0]["rowData"][0]["values"]
+        cells[0]["effectiveValue"]["numberValue"] = 124
+        self.assertEqual(old, m.fingerprint(raw))
+        cells[0]["userEnteredValue"]["formulaValue"] = "=A1"
+        self.assertNotEqual(old, m.fingerprint(raw))
+        cells[0]["userEnteredValue"]["formulaValue"] = "=TODAY()"
+        cells[1]["userEnteredValue"]["numberValue"] = 1
+        self.assertNotEqual(old, m.fingerprint(raw))
+
+    def test_wrong_source_and_duplicate_tabs_fail(self):
+        raw = workbook()
+        raw["sheets"].append(copy.deepcopy(raw["sheets"][0]))
+        with self.assertRaises(ValueError):
+            m.fingerprint(raw)
+        raw = workbook()
+        raw["spreadsheetId"] = "wrong"
+        with self.assertRaises(ValueError):
+            m.fingerprint(raw)
+
+
+class SchedulerTests(unittest.TestCase):
+    def setUp(self):
+        self.api = FakeAPI()
+        self.state = m.new_state()
+        self.saved = []
+
+    def tick(self, digest=A, now=NOW):
+        return m.tick(self.api, lambda: digest, self.state,
+                      lambda s: self.saved.append(copy.deepcopy(s)), now)
+
+    def test_first_observation_and_known_receipt(self):
+        self.assertEqual("dispatched", self.tick())
+        self.assertIsNone(self.saved[0]["pending"]["runId"])
+        request = self.api.sent[0]
+        self.api.record(request)
+        self.assertEqual("unchanged", self.tick())
+        self.assertEqual(A, self.state["lastRequestedFingerprint"])
+        self.assertEqual(1, len(self.api.sent))
+
+    def test_change_and_hourly_reconciliation(self):
+        self.state["lastRequestedFingerprint"] = A
+        self.api.record(age=5)
+        self.assertEqual("unchanged", self.tick())
+        self.assertEqual("dispatched", self.tick(B))
+        self.state["pending"] = None
+        self.api.record(age=60)
+        self.assertEqual("dispatched", self.tick())
+
+    def test_pause_and_active_run(self):
+        self.api.active = False
+        self.assertEqual("paused", self.tick())
+        self.api.active = True
+        self.api.record(status="queued")
+        self.assertEqual("in-progress", self.tick())
+        self.assertFalse(self.api.sent)
+
+    def test_uncertain_dispatch_never_replays_and_can_recover(self):
+        self.api.fail = True
+        with self.assertRaises(TimeoutError):
+            self.tick()
+        self.assertEqual("awaiting-receipt", self.tick())
+        with self.assertRaises(RuntimeError):
+            self.tick(now=NOW + timedelta(minutes=21))
+        self.assertEqual(1, len(self.api.sent))
+        self.api.record(self.api.sent[0])
+        self.assertEqual("unchanged", self.tick())
+
+    def test_failed_attempt_waits_for_hourly_retry(self):
+        self.tick()
+        self.api.record(self.api.sent[0], conclusion="failure")
+        self.assertEqual("unchanged", self.tick())
+        self.assertEqual("dispatched", self.tick(now=NOW + timedelta(minutes=60)))
+
+    def test_due_reconciliation_survives_local_source_failure(self):
+        self.state["lastRequestedFingerprint"] = A
+        self.api.record(age=60)
+
+        def failed_source():
+            raise TimeoutError()
+
+        self.assertEqual("reconciliation-dispatched-probe-failed",
+                         m.tick(self.api, failed_source, self.state,
+                                lambda s: self.saved.append(copy.deepcopy(s)), NOW))
+        self.assertIsNone(self.state["pending"]["fingerprint"])
+        self.api.record(self.api.sent[0])
+        self.assertEqual("unchanged", self.tick())
+        self.assertEqual(A, self.state["lastRequestedFingerprint"])
+        self.assertEqual(1, len(self.api.sent))
+        with self.assertRaises(TimeoutError):
+            m.tick(self.api, failed_source, self.state,
+                   lambda s: self.saved.append(copy.deepcopy(s)), NOW)
+        self.assertEqual(1, len(self.api.sent))
+
+    def test_skipped_attempt_does_not_consume_observation(self):
+        self.tick()
+        self.api.record(self.api.sent[0], conclusion="skipped")
+        self.assertEqual("dispatched", self.tick())
+        self.assertIsNone(self.state["lastRequestedFingerprint"])
+
+
+if __name__ == "__main__":
+    unittest.main()
