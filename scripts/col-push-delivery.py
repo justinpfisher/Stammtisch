@@ -21,6 +21,22 @@ MARKER = "<!-- stammtisch-col-push-ledger-v1 -->"
 BASE = "https://api.onesignal.com/notifications"
 LINK = "https://stammtischbrewery.com/celebration.html"
 UUID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
+# SHA-256 fingerprints of the two original idempotency keys held in issue #378.
+HELD_PUSH_KEYS = frozenset({
+    "5f1b573b48c78b26def5a81dc9f73cb9230488f2322ed965436da30151fa647f",
+    "fea4310a19323f1b96d6e348160b4dbdcbc7ffd0cb810fbf5e5c0a5cfce38cdc",
+})
+
+
+class OneSignalUnknownResponse(RuntimeError):
+    """The provider response did not establish an outcome."""
+
+    def __init__(self):
+        super().__init__("Unexpected OneSignal response; review required")
+
+
+class OneSignalPartialDelivery(RuntimeError):
+    """The provider created a message but reported recipient errors."""
 
 
 def load(name, path):
@@ -256,16 +272,30 @@ def send(key, data):
         "Authorization": "Key " + key, "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json", "User-Agent": "Stammtisch-CoL-Push/1.0"})
     with urlopen(req, timeout=25) as response:
-        result = json.loads(response.read(1000000))
-    # OneSignal may return HTTP 200 with an empty id. Only its documented
-    # zero-recipient response is a benign no-send; never acknowledge arbitrary
-    # provider errors as though there were simply no subscribers.
-    if result.get("id"):
-        return "accepted_partial" if result.get("errors") else "accepted"
-    if (result.get("id") == "" and result.get("recipients") == 0
-            and result.get("errors") == ["All included players are not subscribed"]):
+        try:
+            result = json.loads(response.read(1000000))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise OneSignalUnknownResponse() from None
+    if not isinstance(result, dict):
+        raise OneSignalUnknownResponse()
+    message_id = result.get("id")
+    errors = result.get("errors")
+    if isinstance(message_id, str) and UUID.fullmatch(message_id) and uuid.UUID(message_id).version == 4:
+        if errors is None or errors == {} or errors == []:
+            return "accepted"
+        if isinstance(errors, dict) and all(
+                kind.startswith("invalid_") and isinstance(details, (list, dict)) and details
+                for kind, details in errors.items()):
+            return "accepted_partial"
+    # The known empty-audience response may omit the recipient count.
+    # An explicit count must still be the integer zero.
+    recipients = result.get("recipients", 0)
+    if (message_id == "" and errors == ["All included players are not subscribed"]
+            and type(recipients) is int and recipients == 0
+            and result.keys() <= {"id", "errors", "recipients", "external_id"}
+            and result.get("external_id") in (None, data.get("idempotency_key"))):
         return "no_recipients"
-    raise RuntimeError("Unexpected OneSignal response; review required")
+    raise OneSignalUnknownResponse()
 
 
 def historical(commit):
@@ -297,11 +327,15 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
         return "seeded_without_sending"
     if not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
         raise RuntimeError("Invalid event checkpoint")
-    if state["last_digest"] == current_hash and state.get("pending") is None:
+    pending = state.get("pending")
+    if pending and any(
+            hashlib.sha256(event["idempotency_key"].lower().encode()).hexdigest() in HELD_PUSH_KEYS
+            for event in pending["events"]):
+        return "pending_held_for_review"
+    if state["last_digest"] == current_hash and pending is None:
         return "no_change"
     if not verify.same_public_register(current, commit, attempts=2, pause=4):
         raise RuntimeError("Public CoL register has not caught up to the commit")
-    pending = state.get("pending")
     if pending and pending["digest"] != current_hash:
         raise RuntimeError("New publication superseded an unacknowledged push; review before retry")
     if pending is None:
@@ -328,7 +362,7 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
             result = send(api_key, payload(app_id, event["message"], event["idempotency_key"],
                                            title=event["title"], url=event["url"]))
             if result == "accepted_partial":
-                raise RuntimeError("Partial event delivery requires review")
+                raise OneSignalPartialDelivery("Partial event delivery requires review")
             event["result"] = result
             ledger.update(issue, state)
         results.append(event["result"])
@@ -361,6 +395,8 @@ def main():
         result = send(secret, test)
         # An HTTP 200 no-send or partial recipient failure is not a passed pilot.
         # Physical reception and click-through still require device confirmation.
+        if result == "accepted_partial":
+            raise OneSignalPartialDelivery("Pilot was not accepted for all test devices")
         if result != "accepted":
             raise RuntimeError("Pilot was not accepted for all test devices")
         print("Pilot send status: " + result)
