@@ -101,6 +101,36 @@ def apply_confirmations(result, confirmations):
                 raise ValueError("Conflicting actual death times require review before importing.")
             pick["actualDeathAt"] = stamp
             pick["actualDeathTimeSource"] = {key: confirmation[key] for key in ("sourceUrl", "sourceLabel", "verifiedOn")}
+        if "deathTiming" in confirmation:
+            timing = confirmation["deathTiming"]
+            if not isinstance(timing, dict) or timing.get("kind") not in (
+                    "reported-window", "reported-time", "publication-proxy"):
+                raise ValueError("Invalid passing timing evidence")
+            if not isinstance(timing.get("sourceUrl"), str) or not timing["sourceUrl"].startswith("https://"):
+                raise ValueError("Passing timing needs a public source")
+            if not timing.get("sourceLabel") or not timing.get("verifiedOn"):
+                raise ValueError("Passing timing provenance is missing")
+            dt.date.fromisoformat(timing["verifiedOn"])
+            keys = ("startAt", "endAt") if timing["kind"] == "reported-window" else ("at",)
+            stamps = []
+            for key in keys:
+                value = timing.get(key, "")
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})", value):
+                    raise ValueError("Passing timing requires an explicit timezone")
+                stamps.append(dt.datetime.fromisoformat(value.replace("Z", "+00:00")))
+            death_date = pick.get("actualDeathDate") or (pick.get("dateSource") or {}).get("dateOfPassing")
+            if not death_date or (timing["kind"] != "publication-proxy" and
+                                  timing[keys[0]][:10] != death_date):
+                raise ValueError("Passing timing does not match the verified death date")
+            if len(stamps) == 2 and not dt.timedelta(0) < stamps[1]-stamps[0] <= dt.timedelta(days=1):
+                raise ValueError("Passing timing window is invalid")
+            if timing["kind"] == "publication-proxy" and abs(
+                    stamps[0].date()-dt.date.fromisoformat(death_date)).days > 7:
+                raise ValueError("Passing publication proxy is too distant")
+            existing_timing = pick.get("deathTiming")
+            if existing_timing and existing_timing != timing:
+                raise ValueError("Conflicting passing timing evidence requires review")
+            pick["deathTiming"] = dict(timing)
         if "discoveryDate" in confirmation:
             dt.date.fromisoformat(confirmation["discoveryDate"])
             pick["discoveryDate"] = confirmation["discoveryDate"]

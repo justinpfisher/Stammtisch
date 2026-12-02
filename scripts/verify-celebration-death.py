@@ -5,7 +5,9 @@ statement and TWO independently published, readable reports are required.
 If they are absent or inaccessible the caller must request human review.
 No private workbook content is sent anywhere beyond the already-public name/DOB.
 """
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timezone, timedelta
+from html.parser import HTMLParser
+from zoneinfo import ZoneInfo
 from html import unescape
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen, build_opener, HTTPRedirectHandler
@@ -66,7 +68,144 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, request, fp, code, msg, headers, newurl):
         return None
 
-def article_supports(url, name, death_date):
+
+class TimingArticle(HTMLParser):
+    """Keep visible article prose and explicit original publication instants."""
+    def __init__(self, raw):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.publications = set()
+        self.hidden = 0
+        self.ld = None
+        self.feed(raw)
+
+    def publication(self, value):
+        if isinstance(value, str) and re.fullmatch(
+                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})", value):
+            try:
+                stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+                self.publications.add(stamp)
+            except ValueError:
+                pass
+
+    def structured(self, obj):
+        if isinstance(obj, list):
+            for item in obj:
+                self.structured(item)
+        elif isinstance(obj, dict):
+            types = obj.get("@type", [])
+            if isinstance(types, str):
+                types = [types]
+            if isinstance(types, list) and any(isinstance(t, str) and t.endswith("Article") for t in types):
+                self.publication(obj.get("datePublished"))
+            if "@graph" in obj:
+                self.structured(obj["@graph"])
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("script", "style", "nav", "aside", "footer", "header"):
+            self.hidden += 1
+        if tag in ("p", "article", "div", "br"):
+            self.parts.append("\n")
+        if tag == "script" and a.get("type") == "application/ld+json":
+            self.ld = []
+        if tag == "meta" and (a.get("property") or a.get("name") or a.get("itemprop")) in (
+                "article:published_time", "datePublished", "pubdate"):
+            self.publication(a.get("content"))
+        if tag == "time" and a.get("itemprop") == "datePublished":
+            self.publication(a.get("datetime"))
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self.ld is not None:
+            try:
+                self.structured(json.loads("".join(self.ld)))
+            except (ValueError, TypeError):
+                pass
+            self.ld = None
+        if tag in ("script", "style", "nav", "aside", "footer", "header"):
+            self.hidden = max(0, self.hidden - 1)
+        if tag in ("p", "article", "div"):
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if self.ld is not None:
+            self.ld.append(data)
+        elif not self.hidden:
+            self.parts.append(data)
+
+
+# Only unambiguous locations explicitly attached to the death statement.
+# Otherwise retain a publication proxy, never the outlet's assumed timezone.
+DEATH_ZONES = {"london": "Europe/London", "toronto": "America/Toronto",
+               "new york": "America/New_York", "los angeles": "America/Los_Angeles",
+               "omaha": "America/Chicago", "paris": "Europe/Paris"}
+
+
+def article_timing(raw, name, actual, url):
+    """Supplementary evidence; uncertainty in timing must not block a death."""
+    try:
+        page = TimingArticle(raw)
+        day = date.fromisoformat(actual)
+        published = next(iter(page.publications)) if len(page.publications) == 1 else None
+        label = source_publisher(url) or urlsplit(url).hostname
+        provenance = {"sourceUrl": url, "sourceLabel": label,
+                      "verifiedOn": datetime.now(timezone.utc).date().isoformat()}
+        proxy = None
+        if published and day-timedelta(days=1) <= published.date() <= day+timedelta(days=7) and published <= datetime.now(timezone.utc):
+            proxy = {"kind": "publication-proxy", "at": published.isoformat(), **provenance}
+        # Match a named subject with an explicitly stated death place and time
+        # in the same sentence/paragraph. No pronoun/relative or metadata-time
+        # inference. More complex reporting remains eligible for manual review.
+        person = re.escape(norm(name))
+        weekday = day.strftime("%A").lower()
+        for paragraph in "".join(page.parts).splitlines():
+            sentence = norm(paragraph)
+            if re.search(r"\b(?:hoax|rumou?r|denied|false|unconfirmed|fictional)\b", sentence):
+                continue
+            match = re.search(r"(?:^| )" + person +
+                              r" (?:has died|died|passed away)(?: peacefully)? (.{1,170})", sentence)
+            if not match:
+                continue
+            tail = match.group(1)
+            locs = [city for city in DEATH_ZONES if re.search(r"\bin " + city + r"\b", tail)]
+            if len(locs) != 1:
+                continue
+            local_zone = ZoneInfo(DEATH_ZONES[locs[0]])
+            if published is None or published.astimezone(local_zone).date() != day:
+                continue
+            phrase = re.match(r"(?:(?:on )?" + weekday + r"|this) (morning|afternoon|evening)\b", tail)
+            if phrase:
+                hours = {"morning": (0, 12), "afternoon": (12, 18), "evening": (18, 24)}
+                a, b = hours[phrase.group(1)]
+                origin = datetime.combine(day, datetime.min.time(), tzinfo=local_zone)
+                start, end = origin+timedelta(hours=a), origin+timedelta(hours=b)
+                if start.astimezone(timezone.utc) > published:
+                    continue
+                if end > published:
+                    end = published.astimezone(local_zone)
+                if end > start:
+                    return {"kind": "reported-window", "startAt": start.isoformat(),
+                            "endAt": end.isoformat(), **provenance}
+        return proxy
+    except (ValueError, TypeError, OSError, OverflowError):
+        return None
+
+
+def best_timing(candidates):
+    candidates = [t for t in candidates if t]
+    def instant(s):
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    reported = [t for t in candidates if t["kind"] in ("reported-time", "reported-window")]
+    if reported:
+        ranges = [(instant(t.get("startAt", t.get("at"))),
+                   instant(t.get("endAt", t.get("at"))), t) for t in reported]
+        if max(a for a, _, _ in ranges) <= min(b for _, b, _ in ranges):
+            return min(ranges, key=lambda r: r[1]-r[0])[2]
+    proxies = [t for t in candidates if t["kind"] == "publication-proxy"]
+    return min(proxies, key=lambda t: instant(t["at"])) if proxies else None
+
+
+def article_supports(url, name, death_date, timings=None):
     """Treat inaccessible pages and dates absent from page content as unverified."""
     if not source_publisher(url):
         return False
@@ -96,6 +235,8 @@ def article_supports(url, name, death_date):
     for person_match in re.finditer(re.escape(person), normal):
         passage = normal[max(0, person_match.start() - 220):person_match.end() + 420]
         if death_words.search(passage) and any(x in passage for x in normalized_dates):
+            if timings is not None:
+                timings.append(article_timing(raw, name, death_date, url))
             return True
     return False
 
@@ -149,18 +290,23 @@ def research(name, born, known_on=None):
                             references.append(url)
             verified = []
             publishers = set()
-            for url in dict.fromkeys(references):
+            timings = []
+            for url in list(dict.fromkeys(references))[:6]:
                 publisher = source_publisher(url)
                 if publisher in publishers:
                     continue
-                if article_supports(url, name, actual):
+                if article_supports(url, name, actual, timings):
                     verified.append(url)
                     publishers.add(publisher)
-                    if len(publishers) == 2:
-                        return {"actualDeathDate":actual, "sourceUrl":verified[0],
-                                "sourceLabel":"Verified reports: " + " and ".join(sorted(publishers)),
-                                "verifiedOn":datetime.now(timezone.utc).date().isoformat(),
-                                "evidenceUrls":verified, "evidenceMethod":"Exact Wikidata identity and date, plus two independent articles"}
+            if len(publishers) >= 2:
+                result = {"actualDeathDate":actual, "sourceUrl":verified[0],
+                          "sourceLabel":"Verified reports: " + " and ".join(sorted(publishers)),
+                          "verifiedOn":datetime.now(timezone.utc).date().isoformat(),
+                          "evidenceUrls":verified, "evidenceMethod":"Exact Wikidata identity and date, plus two independent articles"}
+                timing = best_timing(timings)
+                if timing:
+                    result["deathTiming"] = timing
+                return result
         return None
     except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
         return None
