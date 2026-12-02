@@ -79,6 +79,28 @@ class CoLPushTests(unittest.TestCase):
         self.assertEqual(event["message"], "Matt receives +54 points.")
         self.assertEqual(event["url"], sender.LINK + "#commemoration-pilot-example-1980-01-01")
 
+    def test_published_compact_evidence_reuses_only_the_matching_confirmation(self):
+        old, new = self.event_data()
+        member = new["members"][0]
+        pick = member["picks"][1]
+        source = pick["actualDeathSource"]
+        confirmation = {"memberId": member["id"], "name": pick["name"], "born": pick["born"],
+                        "actualDeathDate": pick["actualDeathDate"], "sourceUrl": source["sourceUrl"],
+                        "evidenceUrls": source.pop("evidenceUrls")}
+
+        def eligible(record, seen=()):
+            return sender.event_notifications(old, new, set(seen), old["asOf"], confirmations=[record])
+
+        self.assertEqual(self.events(old, new), [])
+        event, = eligible(confirmation)
+        self.assertEqual(event["event_id"], sender.identity(pick))
+        for bad in ({"memberId": "other"}, {"sourceUrl": "https://example.com/other"},
+                    {"actualDeathDate": old["asOf"]}, {"evidenceUrls": [source["sourceUrl"]]}):
+            self.assertEqual(eligible({**confirmation, **bad}), [])
+        self.assertEqual(eligible(confirmation, [event["event_id"]]), [])
+        old["members"][0]["picks"][1]["actualDeathDate"] = pick["actualDeathDate"]
+        self.assertEqual(eligible(confirmation), [])
+
     def test_negative_double_and_centennial_awards(self):
         for points, born, position in [(-2, "1924-01-01", 2), (-4, "1924-01-01", 1),
                                        (20, "1926-01-01", 50), (108, "1980-01-01", 1)]:
