@@ -21,6 +21,11 @@ MARKER = "<!-- stammtisch-col-push-ledger-v1 -->"
 BASE = "https://api.onesignal.com/notifications"
 LINK = "https://stammtischbrewery.com/celebration.html"
 UUID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", re.I)
+# SHA-256 fingerprints of the two original idempotency keys held in issue #378.
+HELD_PUSH_KEYS = frozenset({
+    "5f1b573b48c78b26def5a81dc9f73cb9230488f2322ed965436da30151fa647f",
+    "fea4310a19323f1b96d6e348160b4dbdcbc7ffd0cb810fbf5e5c0a5cfce38cdc",
+})
 
 
 class OneSignalUnknownResponse(RuntimeError):
@@ -322,11 +327,15 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
         return "seeded_without_sending"
     if not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
         raise RuntimeError("Invalid event checkpoint")
-    if state["last_digest"] == current_hash and state.get("pending") is None:
+    pending = state.get("pending")
+    if pending and any(
+            hashlib.sha256(event["idempotency_key"].lower().encode()).hexdigest() in HELD_PUSH_KEYS
+            for event in pending["events"]):
+        return "pending_held_for_review"
+    if state["last_digest"] == current_hash and pending is None:
         return "no_change"
     if not verify.same_public_register(current, commit, attempts=2, pause=4):
         raise RuntimeError("Public CoL register has not caught up to the commit")
-    pending = state.get("pending")
     if pending and pending["digest"] != current_hash:
         raise RuntimeError("New publication superseded an unacknowledged push; review before retry")
     if pending is None:

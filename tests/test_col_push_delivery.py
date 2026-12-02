@@ -1,6 +1,7 @@
 """Offline-only tests: none of these call the OneSignal or GitHub network."""
 import copy
 import datetime as dt
+import hashlib
 import importlib.util
 import io
 import json
@@ -307,7 +308,7 @@ class CoLPushTests(unittest.TestCase):
                 sender.send(key, packet)
             self.assertNotIn("fixture", str(error.exception))
 
-    def test_pending_pair_can_advance_only_after_a_definitive_first_result(self):
+    def pending_pair(self):
         state = self.state(DATA)
         state["pending"] = {"digest": sender.digest(DATA), "commit": COMMIT,
                             "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "events": [
@@ -315,6 +316,44 @@ class CoLPushTests(unittest.TestCase):
              "event_id": f"fictional-event-{index}", "idempotency_key": f"fictional-key-{index}", "result": None}
             for index in range(2)
         ]}
+        return state
+
+    def test_held_pending_keys_stop_before_provider_and_preserve_ledger(self):
+        state = self.pending_pair()
+        fingerprints = {hashlib.sha256(event["idempotency_key"].encode()).hexdigest()
+                        for event in state["pending"]["events"]}
+        reordered = copy.deepcopy(state)
+        reordered["pending"]["events"].reverse()
+        changed_public = copy.deepcopy(DATA)
+        changed_public["members"][0]["score"] += 1
+
+        with mock.patch.object(sender, "HELD_PUSH_KEYS", fingerprints), mock.patch.object(
+                sender.verify, "same_public_register") as verify, mock.patch.object(sender, "send") as send:
+            cases = [(state, DATA), (reordered, changed_public)]
+            for index in range(2):
+                mixed = copy.deepcopy(state)
+                mixed["pending"]["events"][index]["idempotency_key"] = "unrelated-key"
+                cases.append((mixed, DATA))
+            for pending_state, current in cases:
+                ledger = FakeLedger(pending_state)
+                original = copy.deepcopy(ledger.record)
+                self.assertEqual(sender.live(current, COMMIT, APP, "fixture", ledger), "pending_held_for_review")
+                self.assertEqual(ledger.record, original)
+                self.assertEqual(ledger.updates, [])
+            verify.assert_not_called()
+            send.assert_not_called()
+
+        unrelated = self.pending_pair()
+        for event in unrelated["pending"]["events"]:
+            event["idempotency_key"] += "-unrelated"
+        with mock.patch.object(sender, "HELD_PUSH_KEYS", fingerprints), mock.patch.object(
+                sender.verify, "same_public_register", return_value=True), mock.patch.object(
+                sender, "send", return_value="accepted") as send:
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(unrelated)), "accepted")
+            self.assertEqual(send.call_count, 2)
+
+    def test_pending_pair_can_advance_only_after_a_definitive_first_result(self):
+        state = self.pending_pair()
 
         with mock.patch.object(sender.verify, "same_public_register", return_value=True):
             for receipt, exception in [
