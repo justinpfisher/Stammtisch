@@ -337,7 +337,8 @@ def held_batch_fingerprint(pending, packets):
 
 def recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, run_id):
     pending = state.get("pending") if state and state["version"] == 2 else None
-    if not pending or pending["created_at"] != HELD_BATCH_CREATED or "recovery_run" in pending:
+    if (not issue or issue.get("number") != 18 or not pending
+            or pending["created_at"] != HELD_BATCH_CREATED or "recovery_run" in pending):
         raise RuntimeError("The exact held recovery is unavailable or was already attempted")
     if not api_key or not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
         raise RuntimeError("The recovery credential or checkpoint could not be verified")
@@ -356,7 +357,7 @@ def recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
     pending["recovery_run"] = run_id
     ledger.update(issue, state)
     claimed = ledger.find()
-    if not claimed or parse(claimed["body"]).get("pending") != pending:
+    if not claimed or claimed.get("number") != issue["number"] or parse(claimed["body"]).get("pending") != pending:
         raise RuntimeError("The one-shot claim could not be read back")
     for event, packet in zip(events, packets, strict=True):
         result = send(api_key, packet, verify_receipt=True)

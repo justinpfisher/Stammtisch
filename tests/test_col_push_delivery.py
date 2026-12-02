@@ -19,8 +19,8 @@ COMMIT = "a" * 40
 
 
 class FakeLedger:
-    def __init__(self, state=None, fail_after_send=False):
-        self.record = {"number": 1, "body": sender.body(state)} if state else None
+    def __init__(self, state=None, fail_after_send=False, number=1):
+        self.record = {"number": number, "body": sender.body(state)} if state else None
         self.updates = []
         self.fail_after_send = fail_after_send
 
@@ -387,7 +387,7 @@ class CoLPushTests(unittest.TestCase):
                                   title=event["title"], url=event["url"]) for event in events]
         message_ids = [APP, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef"]
         methods = []
-        ledger = FakeLedger(state)
+        ledger = FakeLedger(state, number=18)
 
         def provider(request, timeout):
             methods.append(request.get_method())
@@ -431,11 +431,13 @@ class CoLPushTests(unittest.TestCase):
                                                io.BytesIO(b'{"id":"unrelated"}')]) as network:
             changed = copy.deepcopy(state)
             changed["pending"]["events"][0]["title"] = "Different fictional copy"
+            with self.assertRaisesRegex(RuntimeError, "exact held recovery is unavailable"):
+                sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(state), recovery_run="123")
             with self.assertRaisesRegex(RuntimeError, "original app, payloads"):
-                sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(changed), recovery_run="123")
+                sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(changed, number=18), recovery_run="123")
             network.assert_not_called()
 
-            ledger = FakeLedger(state)
+            ledger = FakeLedger(state, number=18)
             with self.assertRaises(sender.OneSignalUnknownResponse):
                 sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123")
             with self.assertRaisesRegex(RuntimeError, "already attempted"):
@@ -451,7 +453,7 @@ class CoLPushTests(unittest.TestCase):
         pending = state["pending"]
         packets = [sender.payload(APP, event["message"], event["idempotency_key"],
                                   title=event["title"], url=event["url"]) for event in pending["events"]]
-        ledger = FakeLedger(state)
+        ledger = FakeLedger(state, number=18)
         with mock.patch.object(sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
                 sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
                 sender.verify, "same_public_register", return_value=True), mock.patch.object(
