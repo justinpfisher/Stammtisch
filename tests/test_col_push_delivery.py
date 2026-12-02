@@ -157,10 +157,14 @@ class CoLPushTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sender.configuration(pilot, "public")
 
-    def test_public_push_targets_subscribed_users_not_a_private_members_list(self):
+    def test_public_push_targets_the_existing_segment_on_web_only(self):
         result = sender.payload(APP, "CoL standings updated", "test-id")
-        self.assertEqual(result["included_segments"], ["Subscribed Users"])
+        self.assertEqual(result["included_segments"], ["Total Subscriptions"])
+        self.assertIs(result["isAnyWeb"], True)
+        for platform in ("isIos", "isAndroid", "isHuawei", "isWP_WNS", "isAdm"):
+            self.assertIs(result[platform], False)
         self.assertNotIn("include_subscription_ids", result)
+        self.assertEqual(result["app_id"], APP)
         self.assertEqual(result["url"], sender.LINK)
         self.assertEqual(result["target_channel"], "push")
 
@@ -330,6 +334,11 @@ class CoLPushTests(unittest.TestCase):
         with mock.patch.object(sender, "HELD_PUSH_KEYS", fingerprints), mock.patch.object(
                 sender.verify, "same_public_register") as verify, mock.patch.object(sender, "send") as send:
             cases = [(state, DATA), (reordered, changed_public)]
+            acknowledged = copy.deepcopy(state)
+            acknowledged["pending"]["recovery_run"] = "123"
+            for event in acknowledged["pending"]["events"]:
+                event["result"] = "no_recipients"
+            cases.append((acknowledged, DATA))
             for index in range(2):
                 mixed = copy.deepcopy(state)
                 mixed["pending"]["events"][index]["idempotency_key"] = "unrelated-key"
@@ -340,6 +349,10 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(sender.live(current, COMMIT, APP, "fixture", ledger), "pending_held_for_review")
                 self.assertEqual(ledger.record, original)
                 self.assertEqual(ledger.updates, [])
+            ledger = FakeLedger(acknowledged, number=18)
+            with self.assertRaisesRegex(RuntimeError, "already attempted"):
+                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="124")
+            self.assertEqual(ledger.updates, [])
             verify.assert_not_called()
             send.assert_not_called()
 
@@ -383,8 +396,10 @@ class CoLPushTests(unittest.TestCase):
         state = self.pending_pair()
         pending = state["pending"]
         events = pending["events"]
-        packets = [sender.payload(APP, event["message"], event["idempotency_key"],
-                                  title=event["title"], url=event["url"]) for event in events]
+        packets = [{"app_id": APP, "target_channel": "push", "idempotency_key": event["idempotency_key"],
+                    "name": "Stammtisch CoL published update", "headings": {"en": event["title"]},
+                    "contents": {"en": event["message"]}, "url": event["url"], "ttl": 86400,
+                    "included_segments": ["Subscribed Users"]} for event in events]
         message_ids = [APP, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef"]
         methods = []
         ledger = FakeLedger(state, number=18)
@@ -421,7 +436,7 @@ class CoLPushTests(unittest.TestCase):
         pending = state["pending"]
         events = pending["events"]
         packets = [sender.payload(APP, event["message"], event["idempotency_key"],
-                                  title=event["title"], url=event["url"]) for event in events]
+                                  title=event["title"], url=event["url"], held_recovery=True) for event in events]
         fingerprints = {hashlib.sha256(event["idempotency_key"].encode()).hexdigest() for event in events}
         with mock.patch.object(sender, "HELD_PUSH_KEYS", fingerprints), mock.patch.object(
                 sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
@@ -452,7 +467,8 @@ class CoLPushTests(unittest.TestCase):
         state = self.pending_pair()
         pending = state["pending"]
         packets = [sender.payload(APP, event["message"], event["idempotency_key"],
-                                  title=event["title"], url=event["url"]) for event in pending["events"]]
+                                  title=event["title"], url=event["url"], held_recovery=True)
+                   for event in pending["events"]]
         ledger = FakeLedger(state, number=18)
         with mock.patch.object(sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
                 sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(

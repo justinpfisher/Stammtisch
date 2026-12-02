@@ -252,13 +252,17 @@ def configuration(cfg, mode):
     return cfg["oneSignalAppId"]
 
 
-def payload(app_id, text, key, recipients="public", title="Stammtisch CoL pilot test", url=LINK):
+def payload(app_id, text, key, recipients="public", title="Stammtisch CoL pilot test", url=LINK,
+            *, held_recovery=False):
     data = {"app_id": app_id, "target_channel": "push", "idempotency_key": key,
             "name": "Stammtisch CoL published update",
             "headings": {"en": title},
             "contents": {"en": text}, "url": url, "ttl": 86400}
     if recipients == "public":
-        data["included_segments"] = ["Subscribed Users"]
+        # The existing recovery fingerprint covers the original request body.
+        data["included_segments"] = ["Subscribed Users" if held_recovery else "Total Subscriptions"]
+        if not held_recovery:
+            data.update(isAnyWeb=True, isIos=False, isAndroid=False, isHuawei=False, isWP_WNS=False, isAdm=False)
     else:
         if not isinstance(recipients, list) or not 1 <= len(recipients) <= 10 or any(
                 not isinstance(x, str) or not UUID.fullmatch(x) for x in recipients):
@@ -345,7 +349,8 @@ def recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
     events = pending["events"]
     if len(events) != 2 or any(event["result"] is not None for event in events):
         raise RuntimeError("The original unacknowledged pair has changed")
-    packets = [payload(app_id, event["message"], event["idempotency_key"], title=event["title"], url=event["url"])
+    packets = [payload(app_id, event["message"], event["idempotency_key"],
+                       title=event["title"], url=event["url"], held_recovery=True)
                for event in events]
     if held_batch_fingerprint(pending, packets) != HELD_BATCH_DIGEST or not key_is_fresh(pending["created_at"]):
         raise RuntimeError("The original app, payloads or safe retry window could not be verified")
