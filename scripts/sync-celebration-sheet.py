@@ -268,7 +268,8 @@ def verified_evidence(pick, confirmation=None):
             and source.get("sourceLabel") and source.get("verifiedOn") and independent_sources):
         return {"actualDeathDate":confirmed_date, "sourceUrl":source["sourceUrl"],
                 "sourceLabel":source["sourceLabel"], "verifiedOn":source["verifiedOn"],
-                "evidenceUrls":list(evidence_urls)}
+                "evidenceUrls":list(evidence_urls),
+                **({"deathTiming":pick["deathTiming"]} if pick.get("deathTiming") else {})}
     return None
 
 def newly_reported_deaths(existing, proposed):

@@ -107,3 +107,45 @@ class WebResearchTests(unittest.TestCase):
         for _ in range(4):
             self.assertEqual(len(web.reserve(state, candidates, "2026-11")), 2)
         self.assertEqual(web.reserve(state, candidates, "2026-11"), [])
+
+
+class PassingTimingTests(unittest.TestCase):
+    def test_reported_local_window_precedes_earliest_publication(self):
+        raw = ('<meta property="article:published_time" content="2026-11-10T18:01:00+00:00">'
+               '<p>Sample Person died Tuesday morning at home in London, England.</p>')
+        timing = web.legacy.article_timing(raw, "Sample Person", DEATH, URL1)
+        self.assertEqual(timing["kind"], "reported-window")
+        self.assertEqual(timing["startAt"], "2026-11-10T00:00:00+00:00")
+        self.assertEqual(timing["endAt"], "2026-11-10T12:00:00+00:00")
+        self.assertNotIn("actualDeathAt", timing)
+        self.assertEqual(web.legacy.best_timing([timing,
+            {"kind":"publication-proxy","at":"2026-11-10T13:00:00+00:00"}]), timing)
+
+    def test_earliest_original_publication_not_update_or_assumed_timezone(self):
+        first = ('<meta property="article:published_time" content="2026-11-10T16:00:00-05:00">'
+                 '<meta property="article:modified_time" content="2026-11-10T17:00:00-05:00">'
+                 '<p>Fictional Sample died Tuesday morning.</p>')
+        second = first.replace("16:00:00-05:00", "20:30:00+00:00")
+        a = web.legacy.article_timing(first, NAME, DEATH, URL1)
+        b = web.legacy.article_timing(second, NAME, DEATH, URL2)
+        self.assertEqual(a["kind"], "publication-proxy")
+        self.assertEqual(web.legacy.best_timing([a,b])["sourceUrl"], URL2)
+        self.assertIsNone(web.legacy.article_timing(
+            '<meta property="article:published_time" content="2026-11-10T16:00:00">', NAME, DEATH, URL1))
+        self.assertIsNone(web.legacy.article_timing(
+            '<meta property="article:modified_time" content="2026-11-10T16:00:00Z">', NAME, DEATH, URL1))
+
+    def test_relative_person_statement_is_not_a_death_time(self):
+        raw = ('<meta property="article:published_time" content="2026-11-10T18:01:00Z">'
+               '<p>Fictional Sample said his mother died Tuesday morning in London.</p>')
+        self.assertEqual(web.legacy.article_timing(raw, NAME, DEATH, URL1)["kind"], "publication-proxy")
+
+    def test_explicit_reported_clock_uses_established_death_location(self):
+        raw = ('<meta property="article:published_time" content="2026-11-10T18:01:00Z">'
+               '<p>Sample Person died at about 9:30 a.m. in London, England.</p>')
+        timing = web.legacy.article_timing(raw, "Sample Person", DEATH, URL1)
+        self.assertEqual(timing["kind"], "reported-time")
+        self.assertEqual(timing["at"], "2026-11-10T09:30:00+00:00")
+        ambiguous = raw.replace("London, England", "London")
+        self.assertEqual(web.legacy.article_timing(ambiguous, "Sample Person", DEATH, URL1)["kind"],
+                         "publication-proxy")

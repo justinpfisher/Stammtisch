@@ -70,7 +70,14 @@
       "https://www.washingtonpost.com/obituaries/2026/12/01/warren-buffett-homespun-investor-who-built-vast-fortune-dies-96/",
       "https://www.investing.com/news/stock-market-news/warren-buffett-investing-titan-who-appealed-to-the-masses-dies-at-96-5060007"
     ],
-    "evidenceMethod": "Independent web research: The Washington Post obituary confirms identity and exact birth date; Reuters report via Investing.com independently corroborates the December 1 death. Both reports identify the Berkshire Hathaway announcement. No group discovery date or scoring alteration inferred."
+    "evidenceMethod": "Independent web research: The Washington Post obituary confirms identity and exact birth date; Reuters report via Investing.com independently corroborates the December 1 death. Both reports identify the Berkshire Hathaway announcement. No group discovery date or scoring alteration inferred.",
+    "deathTiming": {
+      "kind": "publication-proxy",
+      "at": "2026-12-01T18:01:00-05:00",
+      "sourceUrl": "https://finance.yahoo.com/markets/stocks/articles/berkshire-hathaway-announces-passing-warren-230100518.html",
+      "sourceLabel": "Berkshire Hathaway announcement, Business Wire via Yahoo Finance (first publication located)",
+      "verifiedOn": "2026-12-02"
+    }
   },
   {
     "memberId": "marc",
@@ -85,6 +92,14 @@
       "https://www.afp.com/en/film-legend-michael-caine-dies-93",
       "https://www.washingtonpost.com/obituaries/2026/12/01/michael-caine-oscar-winning-actor-who-appeared-batman-series-dies-93/"
     ],
-    "evidenceMethod": "Independent web research: CBS News and AFP independently report the family announcement, with the date established by the dated reports. The Washington Post obituary explicitly confirms March 14, 1933 and December 1, 2026. No group discovery date or scoring alteration inferred."
+    "evidenceMethod": "Independent web research: CBS News and AFP independently report the family announcement, with the date established by the dated reports. The Washington Post obituary explicitly confirms March 14, 1933 and December 1, 2026. No group discovery date or scoring alteration inferred.",
+    "deathTiming": {
+      "kind": "reported-window",
+      "startAt": "2026-12-01T00:00:00+00:00",
+      "endAt": "2026-12-01T12:00:00+00:00",
+      "sourceUrl": "https://www.cbsnews.com/news/michael-caine-dies-age-93-oscar-actor/",
+      "sourceLabel": "Family statement via CBS News and Reuters: morning in London",
+      "verifiedOn": "2026-12-02"
+    }
   }
 ]

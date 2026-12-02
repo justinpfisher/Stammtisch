@@ -12,6 +12,96 @@ export function multiplierFor(pick) {
 
 function actualDeathDate(pick) { return pick.actualDeathDate || pick.dateSource?.dateOfPassing || null; }
 
+
+const zonedInstant = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)) return null;
+  const day = value.slice(0,10);
+  if (!Number.isFinite(Date.parse(day)) || new Date(day+'T00:00:00Z').toISOString().slice(0,10) !== day) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+};
+const httpsSource = value => {
+  try { const u = new URL(value); return u.protocol==='https:' && !u.username && !u.password; } catch { return false; }
+};
+
+// Timing is independent of the actual death date used in scoring. Windows are
+// represented by their midpoint solely for the informational interval comparison.
+export function passingTiming(record, diedOn) {
+  if (!diedOn) return null;
+  const exact = zonedInstant(record.actualDeathAt);
+  if (exact !== null && record.actualDeathAt.slice(0,10)===diedOn)
+    return { kind:'verified-time', ms:exact, start:exact, end:exact };
+  const t = record.deathTiming;
+  if (!t || !httpsSource(t.sourceUrl) || !t.sourceLabel || !t.verifiedOn) return null;
+  if (t.kind==='reported-window') {
+    const start=zonedInstant(t.startAt),end=zonedInstant(t.endAt);
+    if(start===null||end===null||t.startAt.slice(0,10)!==diedOn||
+       end<=start||end-start>86400000||
+       !(t.endAt.slice(0,10)===diedOn ||
+         (t.endAt.slice(11,16)==='00:00' &&
+          Date.parse(t.endAt.slice(0,10))-Date.parse(diedOn)===86400000))) return null;
+    return {...t,ms:(start+end)/2,start,end};
+  }
+  const ms=zonedInstant(t.at);
+  if(ms===null)return null;
+  if(t.kind==='reported-time' && t.at.slice(0,10)===diedOn)
+    return {...t,ms,start:ms,end:ms};
+  if(t.kind==='publication-proxy' &&
+     Math.abs(ms-Date.parse(diedOn+'T00:00:00Z'))<8*86400000 &&
+     Date.parse(t.verifiedOn+'T23:59:59Z')>=ms)
+    return {...t,ms,start:ms,end:ms};
+  return null;
+}
+
+function eventPassingTiming(entries, diedOn) {
+  const times=entries.map(p=>passingTiming(p,diedOn)).filter(Boolean);
+  if (entries.some(p=>p.actualDeathAt!=null)) {
+    const exact=times.filter(t=>t.kind==='verified-time');
+    return exact.length===entries.filter(p=>p.actualDeathAt!=null).length &&
+      new Set(exact.map(t=>t.ms)).size===1 ? exact[0] : null;
+  }
+  const reported=times.filter(t=>t.kind.startsWith('reported-'));
+  if(reported.length) {
+    // Don't silently resolve contradictory reported time windows.
+    const start=Math.max(...reported.map(t=>t.start)),end=Math.min(...reported.map(t=>t.end));
+    if(start>end)return null;
+    return reported.sort((a,b)=>(a.end-a.start)-(b.end-b.start))[0];
+  }
+  return times.filter(t=>t.kind==='publication-proxy').sort((a,b)=>a.ms-b.ms)[0]??null;
+}
+
+function timingLabel(t) {
+  if(!t)return 'time unknown';
+  if(t.kind==='verified-time')return 'verified death time';
+  if(t.kind==='reported-window')return 'reported time window';
+  if(t.kind==='reported-time')return 'reported time';
+  return 'first-publication proxy';
+}
+
+// The already-public, independently checked confirmation record may contain a
+// real passing before the scored register can accept a correction. Show it only
+// in the informational recess chronology, never in scores or the award model.
+export function chronologyData(data, confirmations=[]) {
+  const result=structuredClone(data);
+  if(!Array.isArray(confirmations))return result;
+  for(const c of confirmations) {
+    if(!c || !c.actualDeathDate || !c.deathTiming ||
+       !Array.isArray(c.evidenceUrls) ||
+       new Set(c.evidenceUrls.filter(httpsSource)).size<2 ||
+       !passingTiming({deathTiming:c.deathTiming},c.actualDeathDate))continue;
+    const member=result.members.find(m=>m.id===c.memberId);
+    const picks=member?.picks.filter(p=>p.name===c.name&&p.born===c.born)??[];
+    if(picks.length!==1)continue;
+    const p=picks[0],prior=actualDeathDate(p);
+    if(prior&&prior!==c.actualDeathDate)continue;
+    if(!prior && !p.dateOfPassing && !p.counted)p.chronologyPending=true;
+    p.actualDeathDate=c.actualDeathDate;
+    p.deathTiming=c.deathTiming;
+    if(!p.actualDeathSource)p.actualDeathSource={sourceUrl:c.sourceUrl,sourceLabel:c.sourceLabel,verifiedOn:c.verifiedOn};
+  }
+  return result;
+}
+
 export function selectionValue(pick, asOf) {
   if (pick.counted) return pick.points;
   const base = basePoints(ageAt(pick.born, actualDeathDate(pick) || pick.dateOfPassing || asOf));
@@ -49,8 +139,10 @@ export function groupedCommemorations(members) {
     for (const pick of member.picks) {
       if (!actualDeathDate(pick) && !pick.dateOfPassing) continue;
       const key = `${normalizeSearch(pick.name)}:${pick.born}`;
-      if (!groups.has(key)) groups.set(key, { ...pick, members: [] });
+      if (!groups.has(key)) groups.set(key, { ...pick, members: [], timingEntries: [] });
       const current = groups.get(key);
+      current.timingEntries.push(pick);
+      current.chronologyPending = current.timingEntries.every(p=>p.chronologyPending===true);
       if (!current.dateOfPassing && pick.dateOfPassing) current.dateOfPassing = pick.dateOfPassing;
       if (!actualDeathDate(current) && actualDeathDate(pick)) {
         current.actualDeathDate = actualDeathDate(pick);
@@ -61,7 +153,12 @@ export function groupedCommemorations(members) {
     }
   }
   const dated = pick => actualDeathDate(pick) || pick.dateOfPassing || '';
-  return [...groups.values()].sort((a, b) => dated(b).localeCompare(dated(a)) || a.name.localeCompare(b.name));
+  return [...groups.values()].map(p=> {
+    const timing=eventPassingTiming(p.timingEntries,actualDeathDate(p));
+    const {timingEntries,...rest}=p;
+    return {...rest,timing};
+  }).sort((a,b)=>dated(b).localeCompare(dated(a)) ||
+    (b.timing?.ms??-Infinity)-(a.timing?.ms??-Infinity) || a.name.localeCompare(b.name));
 }
 
 
@@ -90,10 +187,16 @@ export function latestPassingInterval(members, todayKey = torontoDayKey()) {
     .map(person => ({ person, date: actualDeathDate(person) || person.dateOfPassing,
       verified: Boolean(actualDeathDate(person)) }))
     .filter(({ date }) => { const day = utcDay(date); return day !== null && day <= today; })
-    .sort((a, b) => b.date.localeCompare(a.date) || a.person.name.localeCompare(b.person.name));
+    .sort((a, b) => b.date.localeCompare(a.date) ||
+      (b.person.timing?.ms??-Infinity)-(a.person.timing?.ms??-Infinity) || a.person.name.localeCompare(b.person.name));
   if (!entries.length) return null;
   const { person, date, verified } = entries[0];
-  return { person, date, verified, days: (today - utcDay(date)) / 86400000 };
+  const sameDay=entries.filter(entry=>entry.date===date);
+  const orderUnresolved=sameDay.length>1 &&
+    (sameDay.some(entry=>!entry.person.timing) ||
+     new Set(sameDay.map(entry=>entry.person.timing?.ms)).size!==sameDay.length);
+  return { person, date, verified, days: (today - utcDay(date)) / 86400000,
+    orderUnresolved };
 }
 
 
@@ -115,18 +218,52 @@ export function seasonPassingIntervals(data, clubState = null, todayKey = toront
     .map(event => ({
       person: { name: event.name, born: event.born },
       date: Number.isFinite(event.diedAt) ? torontoDayKey(new Date(event.diedAt)) : event.at,
-      verified: Boolean(event.diedOn)
+      verified: Boolean(event.diedOn),
+      timing: eventPassingTiming(event.entries,event.diedOn),
+      pending: event.entries.every(p=>p.chronologyPending===true)
     }))
     .filter(({ date }) => { const day = utcDay(date); return day !== null && day <= today; })
     .sort((a, b) => a.date.localeCompare(b.date) ||
+      (a.timing?.ms??Infinity)-(b.timing?.ms??Infinity) ||
       a.person.name.localeCompare(b.person.name) || String(a.person.born).localeCompare(String(b.person.born)));
   let longest = null, shortest = null;
+  const rank=i=>i.minutes??i.days*1440;
+  const compareShortest=interval=>{
+    if(!shortest||rank(interval)<rank(shortest))shortest=interval;
+  };
   for (let index = 1; index < passings.length; index++) {
     const start = passings[index - 1], end = passings[index];
     const interval = { start, end, ongoing: false,
       days: (utcDay(end.date) - utcDay(start.date)) / 86400000 };
     if (!longest || interval.days > longest.days) longest = interval;
-    if (!shortest || interval.days < shortest.days) shortest = interval;
+    // Date-only events retain their nominal calendar-day comparison. An
+    // unresolved same-day pair is not proof of a zero-minute interval.
+    if(!start.timing||!end.timing)compareShortest(
+      {...interval,...(interval.days===0?{sameDayUnknown:true}:{})});
+  }
+  // Compare separately in UTC. A death dated tomorrow in its source locality
+  // can actually precede a death dated today elsewhere. Never sort UTC
+  // instants by the source-local date first, or change the calendar drought.
+  const timed=passings.filter(p=>p.timing).sort((a,b)=>a.timing.ms-b.timing.ms);
+  for(let i=1;i<timed.length;i++){
+    const start=timed[i-1],end=timed[i];
+    const days=Math.abs(utcDay(end.date)-utcDay(start.date))/86400000;
+    const minutes=(end.timing.ms-start.timing.ms)/60000;
+    const interval={start,end,days,ongoing:false};
+    if(minutes===0){
+      interval.sameDayUnknown=true;
+      // Equal estimates do not prove actual simultaneous passings.
+      interval.minutes=0;
+    }else{
+      interval.minutes=minutes;
+      interval.estimated=start.timing.kind!=='verified-time'||end.timing.kind!=='verified-time';
+      // A date-only event may fall between these endpoints: retain the
+      // candidate interval but describe its order as provisional.
+      const lo=Math.min(utcDay(start.date),utcDay(end.date));
+      const hi=Math.max(utcDay(start.date),utcDay(end.date));
+      if(passings.some(p=>!p.timing&&utcDay(p.date)>=lo&&utcDay(p.date)<=hi))interval.estimated=true;
+    }
+    compareShortest(interval);
   }
   if (passings.length) {
     const start = passings[passings.length - 1];
@@ -250,18 +387,30 @@ export async function mountCelebration() {
     ? `Club standings as of ${dateLabel(data.asOf)}. Authenticated GitHub corrections take precedence over spreadsheet entries. Newly confirmed passings enter when the Club records their awards.`
     : `The Club correction register could not be loaded. Showing provisional spreadsheet totals as of ${dateLabel(data.asOf)}; recorded member corrections may be missing.`;
   document.querySelector('#standings').innerHTML = members.map(member => `<a class="standing-card" href="#the-lists" data-member-link="${e(member.id)}" aria-label="${e(member.name)}, rank ${member.rank}, ${member.score} points. View full list."><span class="standing-rank">${String(member.rank).padStart(2, '0')}</span><img src="${e(member.avatar)}" width="240" height="240" alt=""><span class="standing-name">${e(member.name)}</span><span class="standing-score">${pointsLabel(member.score)}<small>points</small></span><span class="standing-cta">View list <span aria-hidden="true">↗</span></span></a>`).join('');
-  const recess = latestPassingInterval(members);
+  let chronology=data;
+  try {
+    const response=await fetch('data/celebration-confirmations.json',{cache:'no-store'});
+    if(response.ok)chronology=chronologyData(data,await response.json());
+  } catch { /* Timing evidence is optional; preserve the scored register. */ }
+  const recess = latestPassingInterval(chronology.members);
   if (recess) {
     document.querySelector('#passing-recess-days').textContent = String(recess.days);
     document.querySelector('#passing-recess-unit').textContent = recess.days === 1 ? 'day' : 'days';
     document.querySelector('#passing-recess-date').textContent = recess.verified
-      ? `Latest verified passing: ${dateLabel(recess.date)}.`
+      ? (recess.orderUnresolved?`Latest verified passing date: ${dateLabel(recess.date)} · same-day order unresolved.`:`Latest verified passing: ${dateLabel(recess.date)} · ${recess.person.name}${recess.person.timing?' ('+timingLabel(recess.person.timing)+')':''}${recess.person.chronologyPending?' · Club score pending':''}.`)
       : `Latest Club entry: ${dateLabel(recess.date)} (actual date unverified).`;
-    document.querySelector('#passing-recess-link').href = `#${commemorationAnchor(recess.person)}`;
+    const link=document.querySelector('#passing-recess-link');
+    if(recess.orderUnresolved){link.href='#commemorations';link.textContent='View commemorations';}
+    else if(recess.person.chronologyPending&&httpsSource(recess.person.actualDeathSource?.sourceUrl)){
+      link.href=recess.person.actualDeathSource.sourceUrl;
+      link.textContent='View verified report';
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+    }else link.href = '#'+commemorationAnchor(recess.person);
     document.querySelector('#passing-recess').hidden = false;
   }
 
-  const intervals = seasonPassingIntervals(data, clubState);
+  const intervals = seasonPassingIntervals(chronology, clubState);
   document.querySelector('#passing-recess-season').textContent = data.year + ' season';
   if (intervals.longest) {
     const interval = intervals.longest;
@@ -275,11 +424,28 @@ export async function mountCelebration() {
   }
   if (intervals.shortest) {
     const interval = intervals.shortest;
-    document.querySelector('#passing-recess-short-days').textContent = String(interval.days);
-    document.querySelector('#passing-recess-short-unit').textContent = interval.days === 1 ? 'day' : 'days';
+    const count=document.querySelector('#passing-recess-short-days');
+    const unit=document.querySelector('#passing-recess-short-unit');
+    let qualifier='';
+    if(interval.sameDayUnknown) {
+      count.textContent=interval.start.date===interval.end.date?'Same day':'Unresolved';unit.textContent='';
+      qualifier=' · order and elapsed time unresolved';
+    }else if(Number.isFinite(interval.minutes)){
+      const hours=interval.minutes>=60;
+      const window=interval.start.timing.kind==='reported-window'||interval.end.timing.kind==='reported-window';
+      const n=hours?(window?Math.round(interval.minutes/60):Math.round(interval.minutes/60*10)/10):Math.max(1,Math.round(interval.minutes));
+      count.textContent=(interval.estimated?'≈':'')+String(n);
+      unit.textContent=hours?(n===1?'hour':'hours'):(n===1?'minute':'minutes');
+      qualifier=' · '+timingLabel(interval.start.timing)+' / '+timingLabel(interval.end.timing);
+      if(interval.estimated)qualifier+=' · provisional order, not confirmed death interval';
+    }else{
+      count.textContent=String(interval.days);unit.textContent=interval.days===1?'day':'days';
+      qualifier=' · calendar dates only (approximate gap)';
+    }
     document.querySelector('#passing-recess-short-detail').textContent =
       dateLabel(interval.start.date) + ' – ' + dateLabel(interval.end.date) +
-      ' · ' + interval.start.person.name + ' / ' + interval.end.person.name;
+      ' · ' + interval.start.person.name + (interval.sameDayUnknown?' / ':' → ') + interval.end.person.name +
+      qualifier+(interval.start.pending||interval.end.pending?' · Club score pending':'');
   } else {
     document.querySelector('#passing-recess-short-detail').textContent = 'Awaiting two distinct dated passings.';
   }

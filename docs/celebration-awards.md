@@ -99,8 +99,9 @@ explicit offset, for example `2026-02-07T14:30:00-05:00`. Its date must match
 `actualDeathDate` (or the verified `dateSource.dateOfPassing`). Never fill in a
 time from a publication timestamp or invent midnight when only a date is known.
 The confirmations file and importer preserve this field and its
-`actualDeathTimeSource` evidence. No death times have been inferred for the
-current register.
+`actualDeathTimeSource` evidence. The following separate timing evidence is not an actual death timestamp.
+
+**2 December 2026 Club direction — passing chronology and Briefest Recess:** Use an independently verified actual death time when available, otherwise a sourced reported time or time window, otherwise the earliest verifiable first publication (including an official announcement). Record offset-aware timestamps and source links in `deathTiming` on the existing confirmation. The midpoint of a reported window is a comparison convention only: morning 00:00–12:00, afternoon 12:00–18:00, evening 18:00–24:00 in the established source-local timezone. Do not infer timezone from a publisher’s location. Compare UTC instants; if any endpoint is estimated, label the interval and sequence provisional. Date-only gaps keep calendar-day comparison, and an unresolved same-day interval is not an assertion of simultaneous deaths. Current recess and Great Drought retain calendar-day calculations. Independently verified pending passings may enter the informational chronology before scoring reconciliation, without modifying the scored register. An actual time or a separately authorized rule correction is still needed to decide formal Copycat or draft benefits and the January handover; a publication proxy never populates `actualDeathAt`, changes standings, or generates a notification. Timing evidence can be improved without re-awarding points. The original 2026 scored history and authored rules remain unchanged.
 
 Brad Arnold and Jason Collins have verified actual death dates in the
 confirmations file, with the imported group discovery dates and scores preserved.

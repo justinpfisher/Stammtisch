@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ageAt, basePoints, multiplierFor, selectionValue, rankedMembers, matchesPick, groupedCommemorations, escapeHtml, pickMarkup, mountCelebration, reconciledClubResults, torontoDayKey, latestPassingInterval, seasonPassingIntervals } from '../celebration.mjs';
+import { ageAt, basePoints, multiplierFor, selectionValue, rankedMembers, matchesPick, groupedCommemorations, escapeHtml, pickMarkup, mountCelebration, reconciledClubResults, torontoDayKey, latestPassingInterval, seasonPassingIntervals, chronologyData, passingTiming } from '../celebration.mjs';
 import { awardEvents } from '../celebration-awards.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../data/celebration.json', import.meta.url), 'utf8'));
@@ -255,6 +255,7 @@ test('shortest dated interval can be same-day, with no invented hour or duplicat
   ] };
   const result = seasonPassingIntervals(fixture, null, '2027-02-03');
   assert.equal(result.shortest.days, 0);
+  assert.equal(result.shortest.sameDayUnknown, true);
   assert.equal(result.longest.days, 1, 'the ongoing gap can outrun a completed same-day gap');
   assert.equal(result.longest.ongoing, true);
   assert.equal(result.shortest.start.date, '2027-02-02');
@@ -392,4 +393,49 @@ test('failed register fetch renders fallback rather than crashing', async () => 
     if (previousFetch === undefined) delete globalThis.fetch;
     else globalThis.fetch = previousFetch;
   }
+});
+
+test('timing-only confirmed passings update the recess without touching any score, discovery date or season assignment', () => {
+  const original=structuredClone(data);
+  const records=JSON.parse(readFileSync(new URL('../data/celebration-confirmations.json',import.meta.url),'utf8'));
+  const timed=chronologyData(data,records);
+  const a=seasonPassingIntervals(timed,clubState,'2026-12-02').shortest;
+  assert.equal(a.start.person.name,'Michael Caine');
+  assert.equal(a.end.person.name,'Warren Buffett');
+  assert.equal(a.minutes,1021);
+  assert.equal(a.estimated,true);
+  assert.equal(a.start.timing.kind,'reported-window');
+  assert.equal(a.end.timing.kind,'publication-proxy');
+  assert.equal(a.end.pending,true);
+  assert.equal(latestPassingInterval(timed.members,'2026-12-02').person.name,'Warren Buffett');
+  assert.deepEqual(data,original);
+  assert.deepEqual(timed.members.map(m=>m.score),original.members.map(m=>m.score));
+  assert.equal(timed.members.find(m=>m.id==='fish').picks.find(p=>p.name==='Warren Buffett').dateOfPassing,null);
+});
+
+test('publication proxy does not resolve January season boundary or become a verified time', () => {
+  const p={pick:2,name:'Sample',born:'1940-01-01',actualDeathDate:'2027-01-15',
+    deathTiming:{kind:'publication-proxy',at:'2027-01-15T22:00:00-05:00',
+      sourceUrl:'https://example.test/obituary',sourceLabel:'First report',verifiedOn:'2027-01-16'}};
+  assert.equal(passingTiming(p,p.actualDeathDate).kind,'publication-proxy');
+  const events=awardEvents({year:2026,asOf:'2027-01-16',members:[{id:'fish',name:'Member',picks:[p]}]});
+  assert.equal(events[0].competitionYear,2026);
+  assert.equal(events[0].diedAt,null);
+  assert.equal(p.actualDeathAt,undefined);
+  assert.equal(passingTiming({...p,deathTiming:{...p.deathTiming,at:'2027-01-15T22:00:00'}},p.actualDeathDate),null);
+});
+
+
+test('Briefest Recess compares reported instants in UTC even across different source-local dates',()=>{
+  const timing=(at)=>({kind:'reported-time',at,sourceUrl:'https://example.test/report',sourceLabel:'Reported clock time',verifiedOn:'2026-11-12'});
+  const fixture={year:2026,asOf:'2026-11-12',members:[{id:'fish',name:'Member',picks:[
+    {pick:2,name:'Later',born:'1940-01-01',actualDeathDate:'2026-11-10',deathTiming:timing('2026-11-10T23:00:00Z')},
+    {pick:3,name:'Earlier',born:'1940-01-02',actualDeathDate:'2026-11-11',deathTiming:timing('2026-11-11T00:30:00+02:00')}
+  ]}]};
+  const {shortest,longest}=seasonPassingIntervals(fixture,null,'2026-11-12');
+  assert.equal(shortest.start.person.name,'Earlier');
+  assert.equal(shortest.end.person.name,'Later');
+  assert.equal(shortest.minutes,30);
+  assert.equal(shortest.estimated,true);
+  assert.equal(longest.days,1);
 });
