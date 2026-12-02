@@ -41,6 +41,10 @@ export function qualifySheetSync({before,after,clubState,confirmations=[],checke
   if(!Number.isFinite(Date.parse(checkedAt))||!Number.isFinite(Date.parse(before.capturedAt))||
     Date.parse(checkedAt)<Date.parse(before.capturedAt))
     throw Error('Source observation time is invalid or regressed');
+  // The Python Sheet monitor includes microseconds, while the scorer accepts millisecond instants.
+  const observedAt=typeof checkedAt==='string'
+    ?checkedAt.replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3})\d{3}(Z|[+-]\d{2}:\d{2})$/,'$1$2')
+    :checkedAt;
   // Older synthetic/source baselines retain their genuine earlier observation;
   // live snapshots from 24 October onward use the fixed historical cutover.
   const scoringBaseAt=Date.parse(before.capturedAt)<Date.parse(PUBLISHED_HISTORICAL_SOURCE_AT)
@@ -90,14 +94,14 @@ export function qualifySheetSync({before,after,clubState,confirmations=[],checke
     const evidenceMaterial={personKey,diedOn,diedAt:event.diedAt??null,
       sourceUrls:evidenceUrls,sourceLabel:source.sourceLabel,verifiedOn:source.verifiedOn};
     event.evidence={kind:'independently-verified-death',personKey,diedOn,
-      ...(event.diedAt?{diedAt:event.diedAt}:{}),verifiedAt:checkedAt,digest:digest(evidenceMaterial)};
+      ...(event.diedAt?{diedAt:event.diedAt}:{}),verifiedAt:observedAt,digest:digest(evidenceMaterial)};
     const members=after.members.map(m=>({id:m.id,name:m.name,score:m.score,
       picks:m.picks.map(p=>({name:p.name,born:p.born,pick:p.pick}))}));
     const previouslyUnawarded=prior.some(({pick})=>pick.actualDeathDate||pick.dateSource?.dateOfPassing) &&
       !prior.some(({pick})=>pick.dateOfPassing||pick.counted);
     const consumedPeople=migration.consumedPeople.filter(key=>key!==personKey||!previouslyUnawarded);
     const calculatedEvent=calculatePassing({members,event,clubState,effectiveAt:new Date(scoringBaseAt).toISOString(),
-      observedAt:checkedAt,consumedPeople});
+      observedAt,consumedPeople});
     if(calculatedEvent.status!=='calculated')throw Error('New passing requires missing evidence or a qualified correction');
     if(calculatedEvent.seasonYear!==after.year)
       throw Error('New passing belongs to a competition year not represented by the active Sheet');
