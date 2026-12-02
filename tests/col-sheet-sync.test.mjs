@@ -51,6 +51,13 @@ test('one independently verified new passing is calculated and must match the Sh
   assert.throws(()=>qualifySheetSync({before,after:wrong,clubState:club(),checkedAt}),/deterministic prospective calculation/);
 });
 
+test('the Sheet monitor’s microsecond UTC observation qualifies a new passing',()=>{
+  const before=baseline(),after=addPassing(before);
+  const input={before,after,clubState:club()};
+  assert.equal(qualifySheetSync({...input,checkedAt:'2026-10-27T00:00:00.123456+00:00'}).prospectivePassings,1);
+  assert.throws(()=>qualifySheetSync({...input,checkedAt:'2026-10-27T00:00:00.123456'}),/invalid prospective clock/i);
+});
+
 test('a newly reported death is still checked when its death date precedes the moving Sheet snapshot',()=>{
   const before=baseline('2026-10-27');
   const after=addPassing(before,{diedOn:'2026-10-25',reportedOn:'2026-10-28'});
