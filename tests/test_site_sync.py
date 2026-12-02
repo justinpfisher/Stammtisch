@@ -297,6 +297,37 @@ class SyncTests(unittest.TestCase):
         finally:
             sync.importer.import_data, sync.verifier.research = old_import, old_verify
 
+    def test_retained_confirmation_reuses_two_checked_reports_without_research(self):
+        previous, proposed = sample(), sample(dead=True)
+        pick = proposed["members"][0]["picks"][0]
+        record = {"memberId": proposed["members"][0]["id"],
+                  "name": pick["name"], "born": pick["born"],
+                  "actualDeathDate": pick["dateOfPassing"],
+                  "sourceUrl": "https://apnews.com/story/example",
+                  "sourceLabel": "Independent reports",
+                  "verifiedOn": "2026-10-07",
+                  "evidenceUrls": ["https://apnews.com/story/example",
+                                   "https://www.cbc.ca/story/example"]}
+        pick["actualDeathDate"] = record["actualDeathDate"]
+        pick["actualDeathSource"] = {k: record[k] for k in
+                                    ("sourceUrl", "sourceLabel", "verifiedOn")}
+        old_import, old_verify = sync.importer.import_data, sync.verifier.research
+        try:
+            sync.importer.import_data = lambda *a, **kw: proposed
+            sync.verifier.research = lambda *a, **kw: self.fail("Already checked evidence was re-researched")
+            status, data, additions = sync.prepare(api_workbook(), previous, [record],
+                                                   "2026-10-07T22:00:00Z")
+            self.assertEqual(status["status"], "ready")
+            self.assertEqual(status["confirmationsAdded"], 0)
+            self.assertIsNone(additions)
+            self.assertIsNotNone(data)
+            unrelated = dict(record, memberId="different")
+            status, _, _ = sync.prepare(api_workbook(), previous, [unrelated],
+                                        "2026-10-07T22:00:00Z", allow_research=False)
+            self.assertEqual(status["status"], "review_required")
+        finally:
+            sync.importer.import_data, sync.verifier.research = old_import, old_verify
+
     def test_article_verification_requires_death_and_date_near_identity(self):
         class DummyPage:
             status = 200

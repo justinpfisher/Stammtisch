@@ -57,5 +57,34 @@
     ],
     "evidenceMethod": "Death date and identity independently reported by Reuters and Associated Press (via Washington Post)",
     "note": "Confirmed death, not a club discovery date. Do not assign the -2-point penalty or change standings until the source spreadsheet records it."
+  },
+  {
+    "memberId": "fish",
+    "name": "Warren Buffett",
+    "born": "1930-08-30",
+    "actualDeathDate": "2026-12-01",
+    "sourceUrl": "https://www.washingtonpost.com/obituaries/2026/12/01/warren-buffett-homespun-investor-who-built-vast-fortune-dies-96/",
+    "sourceLabel": "The Washington Post and Reuters",
+    "verifiedOn": "2026-12-02",
+    "evidenceUrls": [
+      "https://www.washingtonpost.com/obituaries/2026/12/01/warren-buffett-homespun-investor-who-built-vast-fortune-dies-96/",
+      "https://www.investing.com/news/stock-market-news/warren-buffett-investing-titan-who-appealed-to-the-masses-dies-at-96-5060007"
+    ],
+    "evidenceMethod": "Independent web research: The Washington Post obituary confirms identity and exact birth date; Reuters report via Investing.com independently corroborates the December 1 death. Both reports identify the Berkshire Hathaway announcement. No group discovery date or scoring alteration inferred."
+  },
+  {
+    "memberId": "marc",
+    "name": "Michael Caine",
+    "born": "1933-03-14",
+    "actualDeathDate": "2026-12-01",
+    "sourceUrl": "https://www.cbsnews.com/news/michael-caine-dies-age-93-oscar-actor/",
+    "sourceLabel": "CBS News and AFP; birth identity corroborated by The Washington Post",
+    "verifiedOn": "2026-12-02",
+    "evidenceUrls": [
+      "https://www.cbsnews.com/news/michael-caine-dies-age-93-oscar-actor/",
+      "https://www.afp.com/en/film-legend-michael-caine-dies-93",
+      "https://www.washingtonpost.com/obituaries/2026/12/01/michael-caine-oscar-winning-actor-who-appeared-batman-series-dies-93/"
+    ],
+    "evidenceMethod": "Independent web research: CBS News and AFP independently report the family announcement, with the date established by the dated reports. The Washington Post obituary explicitly confirms March 14, 1933 and December 1, 2026. No group discovery date or scoring alteration inferred."
   }
 ]

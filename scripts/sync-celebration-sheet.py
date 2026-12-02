@@ -251,10 +251,16 @@ def public_material(data):
                     pick.pop("points", None)
     return result
 
-def verified_evidence(pick):
+def verified_evidence(pick, confirmation=None):
     source = pick.get("actualDeathSource") or pick.get("dateSource") or {}
     confirmed_date = pick.get("actualDeathDate") or (pick.get("dateSource") or {}).get("dateOfPassing")
     evidence_urls = source.get("evidenceUrls") or (pick.get("dateSource") or {}).get("evidenceUrls")
+    # The importer deliberately keeps the display source compact. Reuse the
+    # matching, vetted confirmation record rather than requiring a second lookup.
+    if (not evidence_urls and confirmation and
+            confirmation.get("actualDeathDate") == confirmed_date and
+            confirmation.get("sourceUrl") == source.get("sourceUrl")):
+        evidence_urls = confirmation.get("evidenceUrls")
     independent_sources = (isinstance(evidence_urls, list) and
                            len({url for url in evidence_urls if isinstance(url, str) and
                                 url.startswith("https://")}) >= 2)
@@ -312,7 +318,7 @@ def postyear_changes_only_new_deaths(existing, proposed, corrections):
         member["score"] = sum(p["points"] for p in kept if p.get("counted"))
     return public_material(stripped) == public_material(expected)
 
-def prepare(workbook, existing, confirmations, checked_at, allow_research=True, corrections=None):
+def prepare(workbook, existing, confirmations, checked_at, allow_research=True, corrections=None, researcher=None):
     corrections = corrections if corrections is not None else {"schemaVersion": 1, "corrections": []}
     authored = authority.validated_corrections(corrections)
     sheets = sheets_api_cells(workbook)
@@ -388,10 +394,25 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
                 authored, candidate["year"], member["id"], pick
             ):
                 raise ValueError("Verified passing points disagree with the club's scoring rules")
+    confirmation_records = {}
+    for record in confirmations:
+        key = (record["memberId"], record["name"], record["born"])
+        confirmation_records.setdefault(key, []).append(record)
+
+    def retained_evidence(member_id, pick):
+        direct = verified_evidence(pick)
+        if direct:
+            return direct
+        for record in confirmation_records.get((member_id, pick["name"], pick["born"]), []):
+            evidence = verified_evidence(pick, record)
+            if evidence:
+                return evidence
+        return None
+
     known_sources = {}
     for member in candidate["members"]:
         for pick in member["picks"]:
-            evidence = verified_evidence(pick)
+            evidence = retained_evidence(member["id"], pick)
             if evidence:
                 known_sources[(pick["name"], pick["born"])] = evidence
     to_append, missing, researched = [], 0, {}
@@ -403,7 +424,8 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
         evidence = known_sources.get(identity)
         if not evidence and allow_research:
             if identity not in researched:
-                researched[identity] = verifier.research(pick["name"], pick["born"], pick["dateOfPassing"])
+                researched[identity] = (researcher or verifier.research)(
+                    pick["name"], pick["born"], pick["dateOfPassing"])
             evidence = researched[identity]
         if not evidence:
             missing += 1
@@ -411,7 +433,7 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
         if evidence["actualDeathDate"] > pick["dateOfPassing"]:
             missing += 1
             continue
-        if not verified_evidence(pick):
+        if not retained_evidence(member_id, pick):
             to_append.append({"memberId":member_id, "name":pick["name"],
                               "born":pick["born"], **evidence})
             known_sources[identity] = evidence
