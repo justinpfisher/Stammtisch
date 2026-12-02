@@ -77,6 +77,19 @@ the actual date and time of death. Neither affects standings or scoring.
 - **Summit in Purgatory:** needs evidence of a shared mass casualty event; matching
   dates alone do not award the button.
 
+**2 December 2026 Club decision for the 1 December badges.** The Club recorded
+Michael Caine as the passing that ended the 6 October to 1 December discovery
+drought. Marc is the sole Rainmaker candidate for that interval, and Jerome
+remains the Droughtmaker candidate. Other tied dates and shared endpoints use
+the ordinary preview rules above.
+
+The Club provisionally places Warren Buffett after Caine for this date only,
+making Justin the Copycat candidate. Caine’s family reported a morning passing
+in London. The earliest verified publication announcing Buffett’s passing was
+at 6:01 p.m. Eastern, which is a publication proxy. Exact death times remain
+unconfirmed. The general Copycat rule still uses actual death times, and the
+badge preview carries no points or draft rights. [Caine family statement](https://www.cbsnews.com/news/michael-caine-dies-age-93-oscar-actor/) · [Berkshire announcement](https://nz.finance.yahoo.com/news/berkshire-hathaway-announces-passing-warren-230100518.html/)
+
 ## Dates and finalization
 
 The legacy `dateOfPassing` field represents the group's discovery date unless

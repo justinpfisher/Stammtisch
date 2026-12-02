@@ -14,6 +14,13 @@ const e = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<
 const names = entries => unique(entries.map(x => x.name)).join(' & ');
 const dateText = date => new Intl.DateTimeFormat('en-CA', { month:'short', day:'numeric', timeZone:'UTC' }).format(new Date(`${date}T00:00:00Z`));
 
+// The Club's 2 December badge-preview decision, recorded in docs/celebration-awards.md.
+const decemberBadgeDecision = {
+  rainmakerStart:'2026-10-06', date:'2026-12-01',
+  caine:{key:'michael caine:1933-03-14', member:'marc'},
+  buffett:{key:'warren buffett:1930-08-30', member:'fish'}
+};
+
 function deathInstant(value, date) {
   // Require the actual date and an explicit offset; never infer midnight or use
   // the reader's timezone to decide who died second.
@@ -206,10 +213,17 @@ export function calculateAwards(data, settings = data.awardSettings ?? {}, polic
   const longest = gaps.length ? Math.max(...gaps.map(g => g.days)) : null;
   const recordGaps = gaps.filter(g => g.days === longest);
   for (const [id,title,edge] of [['rainmaker','Rainmaker','end'],['droughtmaker','Droughtmaker','start']]) {
-    const holders = unique(recordGaps.flatMap(g => dated.filter(x => x.discoveredOn === g[edge]).flatMap(x => x.owners.map(p => p.memberId))));
+    const endpoints = recordGaps.map(g => {
+      const matches = dated.filter(event => event.discoveredOn === g[edge]);
+      const {rainmakerStart,date,caine} = decemberBadgeDecision;
+      const adopted = id === 'rainmaker' && g.start === rainmakerStart && g.end === date &&
+        matches.some(event => event.key === caine.key && event.owners.some(owner => owner.memberId === caine.member));
+      return {gap:g, adopted, holders:adopted ? [caine.member] : matches.flatMap(event => event.owners.map(owner => owner.memberId))};
+    });
+    const holders = unique(endpoints.flatMap(endpoint => endpoint.holders));
     cards.push({ id, title, status:'Provisional badge candidate', value:holders.length ? names(members.filter(m => holders.includes(m.id))) : 'No completed gap yet',
       description:longest === null ? 'Needs at least two discovery dates.' : `${longest} days between discoveries · Longest completed gap this year`,
-      details:recordGaps.map(g => `${dateText(g.start)} → ${dateText(g.end)}`).concat(
+      details:endpoints.map(({gap,adopted}) => `${dateText(gap.start)} → ${dateText(gap.end)}${adopted ? ' · The Club recorded Michael Caine as the passing that ended this drought.' : ''}`).concat(
         dates.length ? [`Current gap: ${daysBetween(dates.at(-1),data.asOf)} days since ${dateText(dates.at(-1))}; still open.`] : [],
         discoveryMissing ? [`${discoveryMissing} passing(s) lack a group discovery date; the longest gap may change.`] : [],
         ['Uses group discovery dates within the calendar year, as confirmed by the group.']) });
@@ -236,7 +250,20 @@ export function calculateAwards(data, settings = data.awardSettings ?? {}, polic
   const copycatDetails = copycatDays.map(([date,deaths]) => {
     const description = `${dateText(date)}: ${deaths.map(event => `${event.name} (${names(event.owners.map(p => ({ name:p.memberName })))})`).join(' · ')}`;
     if (deaths.length !== 2 || deaths.some(event => unique(event.owners.map(p => p.memberId)).length !== 1)) return `${description}. Multiple deaths or shared selections need group review.`;
-    if (deaths.some(event => event.diedAt === null)) return `${description}. Actual times of death need confirmation; no recipient selected.`;
+    if (deaths.some(event => event.diedAt === null)) {
+      const {date:adoptedDate,caine,buffett} = decemberBadgeDecision;
+      const early = deaths.find(event => event.key === caine.key)?.owners[0];
+      const late = deaths.find(event => event.key === buffett.key)?.owners[0];
+      if (date === adoptedDate && early?.memberId === caine.member && late?.memberId === buffett.member &&
+          deaths.every(event => event.entries.every(entry => entry.actualDeathAt == null)) &&
+          early.deathTiming?.kind === 'reported-window' && early.deathTiming.startAt === '2026-12-01T00:00:00+00:00' &&
+          early.deathTiming.endAt === '2026-12-01T12:00:00+00:00' &&
+          late.deathTiming?.kind === 'publication-proxy' && late.deathTiming.at === '2026-12-01T18:01:00-05:00') {
+        copycatRecipients.push(late.memberId);
+        return `${description}. Caine’s family reported a morning passing in London. The first verified publication announcing Buffett’s passing was at 6:01 p.m. Eastern, a proxy for timing. On this evidence the Club provisionally places Buffett later and names ${late.memberName} as the candidate. Exact death times remain unconfirmed.`;
+      }
+      return `${description}. Actual times of death need confirmation; no recipient selected.`;
+    }
     if (deaths[0].diedAt === deaths[1].diedAt) return `${description}. Recorded times are equal; no second passing established.`;
     const second = deaths[0].diedAt > deaths[1].diedAt ? deaths[0] : deaths[1];
     copycatRecipients.push(second.owners[0].memberId);
