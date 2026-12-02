@@ -22,6 +22,11 @@ on:
         required: true
         type: boolean
         default: false
+      recover_held_378:
+        description: "Attempt the exact two held alerts once using their original reservations"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,8 +60,13 @@ jobs:
         run: |
           set -eu
           action=check
-          if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.pilot_test }}" = 'true' ]; then
-            action=pilot-test
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ]; then
+            if [ "${{ inputs.recover_held_378 }}" = 'true' ]; then
+              [ "${{ inputs.pilot_test }}" != 'true' ] || exit 1
+              action=recover-held-378
+            elif [ "${{ inputs.pilot_test }}" = 'true' ]; then
+              action=pilot-test
+            fi
           fi
           python scripts/col-push-delivery.py --action "$action"
       - name: Open or update a metadata-only push failure issue

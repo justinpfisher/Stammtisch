@@ -312,7 +312,7 @@ class CoLPushTests(unittest.TestCase):
         state = self.state(DATA)
         state["pending"] = {"digest": sender.digest(DATA), "commit": COMMIT,
                             "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "events": [
-            {"title": "Fictional alert", "message": "Fictional event", "url": sender.LINK,
+            {"title": f"Fictional alert {index}", "message": "Fictional event", "url": sender.LINK,
              "event_id": f"fictional-event-{index}", "idempotency_key": f"fictional-key-{index}", "result": None}
             for index in range(2)
         ]}
@@ -378,6 +378,105 @@ class CoLPushTests(unittest.TestCase):
                                   for call in network.call_args_list], ["fictional-key-0", "fictional-key-1"])
                 self.assertEqual(ledger.updates[0]["pending"]["events"][0]["result"], "no_recipients")
                 self.assertIsNone(sender.parse(ledger.record["body"])["pending"])
+
+    def test_held_recovery_reuses_original_packets_and_reads_receipts_before_release(self):
+        state = self.pending_pair()
+        pending = state["pending"]
+        events = pending["events"]
+        packets = [sender.payload(APP, event["message"], event["idempotency_key"],
+                                  title=event["title"], url=event["url"]) for event in events]
+        message_ids = [APP, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef"]
+        methods = []
+        ledger = FakeLedger(state)
+
+        def provider(request, timeout):
+            methods.append(request.get_method())
+            index = (len(methods) - 1) // 2
+            if request.get_method() == "POST":
+                claim = sender.parse(ledger.record["body"])["pending"]
+                self.assertEqual(claim["recovery_run"], "123")
+                self.assertEqual(json.loads(request.data), packets[index])
+                return io.BytesIO(json.dumps({"id": message_ids[index]}).encode())
+            self.assertEqual(request.full_url, f"{sender.BASE}/{message_ids[index]}?app_id={APP}")
+            report = {"id": message_ids[index], "app_id": APP,
+                      "headings": packets[index]["headings"], "contents": packets[index]["contents"]}
+            return io.BytesIO(json.dumps(report).encode())
+
+        with mock.patch.object(sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
+                sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
+                sender.verify, "same_public_register", return_value=True), mock.patch.object(sender, "urlopen", side_effect=provider):
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123"),
+                             "recovery_both_provider_receipts_verified")
+            with self.assertRaisesRegex(RuntimeError, "already attempted"):
+                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="124")
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "no_change")
+
+        self.assertEqual(methods, ["POST", "GET", "POST", "GET"])
+        complete = sender.parse(ledger.record["body"])
+        self.assertIsNone(complete["pending"])
+        self.assertTrue({event["event_id"] for event in events} <= set(complete["seen_events"]))
+
+    def test_held_recovery_stops_on_changed_copy_and_claim_blocks_retry_after_uncertainty(self):
+        state = self.pending_pair()
+        pending = state["pending"]
+        events = pending["events"]
+        packets = [sender.payload(APP, event["message"], event["idempotency_key"],
+                                  title=event["title"], url=event["url"]) for event in events]
+        fingerprints = {hashlib.sha256(event["idempotency_key"].encode()).hexdigest() for event in events}
+        with mock.patch.object(sender, "HELD_PUSH_KEYS", fingerprints), mock.patch.object(
+                sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
+                sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
+                sender.verify, "same_public_register", return_value=True), mock.patch.object(
+                sender, "urlopen", side_effect=[io.BytesIO(json.dumps({"id": APP}).encode()),
+                                               io.BytesIO(b'{"id":"unrelated"}')]) as network:
+            changed = copy.deepcopy(state)
+            changed["pending"]["events"][0]["title"] = "Different fictional copy"
+            with self.assertRaisesRegex(RuntimeError, "original app, payloads"):
+                sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(changed), recovery_run="123")
+            network.assert_not_called()
+
+            ledger = FakeLedger(state)
+            with self.assertRaises(sender.OneSignalUnknownResponse):
+                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123")
+            with self.assertRaisesRegex(RuntimeError, "already attempted"):
+                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="124")
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "pending_held_for_review")
+            self.assertEqual([call.args[0].get_method() for call in network.call_args_list], ["POST", "GET"])
+            stored = sender.parse(ledger.record["body"])["pending"]
+            self.assertEqual(stored["events"], events)
+            self.assertEqual(stored["recovery_run"], "123")
+
+    def test_held_recovery_records_no_match_and_keeps_ordinary_delivery_held(self):
+        state = self.pending_pair()
+        pending = state["pending"]
+        packets = [sender.payload(APP, event["message"], event["idempotency_key"],
+                                  title=event["title"], url=event["url"]) for event in pending["events"]]
+        ledger = FakeLedger(state)
+        with mock.patch.object(sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
+                sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
+                sender.verify, "same_public_register", return_value=True), mock.patch.object(
+                sender, "send", side_effect=["no_recipients", "accepted"]) as send:
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123"),
+                             "recovery_no_match_held_for_review")
+            self.assertEqual(send.call_count, 2)
+        stored = sender.parse(ledger.record["body"])
+        self.assertEqual(stored["seen_events"], state["seen_events"])
+        self.assertEqual([e["result"] for e in stored["pending"]["events"]], ["no_recipients", "accepted"])
+
+    def test_held_recovery_rejects_automatic_and_rerun_context(self):
+        import os
+        import sys
+        context = {"COL_PUSH_DELIVERY_MODE": "live", "GITHUB_EVENT_NAME": "workflow_dispatch",
+                   "GITHUB_REF": "refs/heads/main", "GITHUB_RUN_ATTEMPT": "1",
+                   "GITHUB_REPOSITORY": "justinpfisher/Stammtisch",
+                   "GITHUB_ACTOR": "justinpfisher", "GITHUB_RUN_ID": "123"}
+        for key, value in [("GITHUB_EVENT_NAME", "workflow_run"), ("GITHUB_RUN_ATTEMPT", "2"),
+                           ("GITHUB_ACTOR", "other-fixture-user"), ("GITHUB_REF", "refs/heads/other")]:
+            with self.subTest(key=key), mock.patch.dict(os.environ, {**context, key: value}, clear=True), mock.patch.object(
+                    sys, "argv", ["col-push-delivery.py", "--action", "recover-held-378"]), mock.patch.object(sender, "urlopen") as network:
+                with self.assertRaisesRegex(ValueError, "original main workflow dispatch"):
+                    sender.main()
+                network.assert_not_called()
 
     def test_pilot_does_not_report_success_without_subscribed_devices(self):
         import os

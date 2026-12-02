@@ -26,6 +26,8 @@ HELD_PUSH_KEYS = frozenset({
     "5f1b573b48c78b26def5a81dc9f73cb9230488f2322ed965436da30151fa647f",
     "fea4310a19323f1b96d6e348160b4dbdcbc7ffd0cb810fbf5e5c0a5cfce38cdc",
 })
+HELD_BATCH_DIGEST = "cb076bef01ceace558346ef4afd5eff629d10ff1779fd864ca25134005d189ca"
+HELD_BATCH_CREATED = "2026-12-02T07:05:15.168022+00:00"
 
 
 class OneSignalUnknownResponse(RuntimeError):
@@ -265,7 +267,7 @@ def payload(app_id, text, key, recipients="public", title="Stammtisch CoL pilot 
     return data
 
 
-def send(key, data):
+def send(key, data, *, verify_receipt=False):
     if not key:
         raise ValueError("OneSignal REST key is not configured")
     req = Request(BASE, method="POST", data=json.dumps(data).encode(), headers={
@@ -282,6 +284,19 @@ def send(key, data):
     errors = result.get("errors")
     if isinstance(message_id, str) and UUID.fullmatch(message_id) and uuid.UUID(message_id).version == 4:
         if errors is None or errors == {} or errors == []:
+            if verify_receipt:
+                receipt_request = Request(f"{BASE}/{message_id}?app_id={data['app_id']}", headers={
+                    "Authorization": "Key " + key, "Accept": "application/json",
+                    "User-Agent": "Stammtisch-CoL-Push/1.0"})
+                with urlopen(receipt_request, timeout=25) as response:
+                    try:
+                        receipt = json.loads(response.read(1000000))
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        raise OneSignalUnknownResponse() from None
+                if (not isinstance(receipt, dict) or receipt.get("id") != message_id
+                        or receipt.get("app_id") != data["app_id"] or receipt.get("canceled")
+                        or receipt.get("headings") != data["headings"] or receipt.get("contents") != data["contents"]):
+                    raise OneSignalUnknownResponse()
             return "accepted"
         if isinstance(errors, dict) and all(
                 kind.startswith("invalid_") and isinstance(details, (list, dict)) and details
@@ -313,10 +328,57 @@ def seed_state(current, commit):
             "last_result": "seeded"}
 
 
-def live(current, commit, app_id, api_key, ledger, confirmations=()):
+def held_batch_fingerprint(pending, packets):
+    identities = [event["event_id"] for event in pending["events"]]
+    frozen = json.dumps([pending["commit"], pending["digest"], identities, packets],
+                        sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    return hashlib.sha256(frozen).hexdigest()
+
+
+def recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, run_id):
+    pending = state.get("pending") if state and state["version"] == 2 else None
+    if not pending or pending["created_at"] != HELD_BATCH_CREATED or "recovery_run" in pending:
+        raise RuntimeError("The exact held recovery is unavailable or was already attempted")
+    if not api_key or not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
+        raise RuntimeError("The recovery credential or checkpoint could not be verified")
+    events = pending["events"]
+    if len(events) != 2 or any(event["result"] is not None for event in events):
+        raise RuntimeError("The original unacknowledged pair has changed")
+    packets = [payload(app_id, event["message"], event["idempotency_key"], title=event["title"], url=event["url"])
+               for event in events]
+    if held_batch_fingerprint(pending, packets) != HELD_BATCH_DIGEST or not key_is_fresh(pending["created_at"]):
+        raise RuntimeError("The original app, payloads or safe retry window could not be verified")
+    current_hash = digest(current)
+    if current_hash != pending["digest"] or not verify.same_public_register(current, commit, attempts=2, pause=4):
+        raise RuntimeError("The live register differs from the held batch")
+
+    # Persist the one-shot claim before any provider request, including across workflow reruns.
+    pending["recovery_run"] = run_id
+    ledger.update(issue, state)
+    claimed = ledger.find()
+    if not claimed or parse(claimed["body"]).get("pending") != pending:
+        raise RuntimeError("The one-shot claim could not be read back")
+    for event, packet in zip(events, packets, strict=True):
+        result = send(api_key, packet, verify_receipt=True)
+        if result == "accepted_partial":
+            raise OneSignalPartialDelivery("Partial recovery delivery requires review")
+        event["result"] = result
+        ledger.update(issue, state)
+    if any(event["result"] != "accepted" for event in events):
+        return "recovery_no_match_held_for_review"
+
+    state["seen_events"] = sorted(set(state["seen_events"]) | {event["event_id"] for event in events})
+    state.update({"last_digest": current_hash, "pending": None, "last_result": "accepted"})
+    ledger.update(issue, state)
+    return "recovery_both_provider_receipts_verified"
+
+
+def live(current, commit, app_id, api_key, ledger, confirmations=(), *, recovery_run=None):
     current_hash = digest(current)
     issue = ledger.find()
     state = parse(issue["body"]) if issue else None
+    if recovery_run is not None:
+        return recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, recovery_run)
     if state and state["version"] == 1 and state.get("pending"):
         raise RuntimeError("Legacy pending notification requires review; no broadcast")
     if state is None or state["version"] == 1:
@@ -376,9 +438,17 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--action", choices=["check", "pilot-test"], default="check")
+    parser.add_argument("--action", choices=["check", "pilot-test", "recover-held-378"], default="check")
     args = parser.parse_args()
     mode = os.getenv("COL_PUSH_DELIVERY_MODE", "off")
+    recovery_run = None
+    if args.action == "recover-held-378":
+        recovery_run = os.getenv("GITHUB_RUN_ID", "")
+        if (mode != "live" or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"
+                or os.getenv("GITHUB_REF") != "refs/heads/main" or os.getenv("GITHUB_RUN_ATTEMPT") != "1"
+                or os.getenv("GITHUB_REPOSITORY") != "justinpfisher/Stammtisch"
+                or os.getenv("GITHUB_ACTOR") != "justinpfisher" or not recovery_run.isdecimal()):
+            raise ValueError("Held recovery requires the owner's original main workflow dispatch")
     if mode not in ("pilot", "live"):
         print("Web push inactive; no messages sent.")
         return 0
@@ -406,8 +476,11 @@ def main():
     current = json.loads((ROOT / "data/celebration.json").read_text(encoding="utf-8"))
     confirmations = json.loads((ROOT / "data/celebration-confirmations.json").read_text(encoding="utf-8"))
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if recovery_run is not None and commit != os.getenv("GITHUB_SHA"):
+        raise ValueError("Held recovery checkout changed after dispatch")
     state = Ledger(os.getenv("GITHUB_REPOSITORY", ""), os.getenv("GH_TOKEN", ""))
-    print("CoL push result: " + live(current, commit, app_id, secret, state, confirmations=confirmations))
+    print("CoL push result: " + live(current, commit, app_id, secret, state, confirmations=confirmations,
+                                    recovery_run=recovery_run))
     return 0
 
 
