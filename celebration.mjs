@@ -227,20 +227,43 @@ export function seasonPassingIntervals(data, clubState = null, todayKey = toront
       (a.timing?.ms??Infinity)-(b.timing?.ms??Infinity) ||
       a.person.name.localeCompare(b.person.name) || String(a.person.born).localeCompare(String(b.person.born)));
   let longest = null, shortest = null;
+  const rank=i=>i.minutes??i.days*1440;
+  const compareShortest=interval=>{
+    if(!shortest||rank(interval)<rank(shortest))shortest=interval;
+  };
   for (let index = 1; index < passings.length; index++) {
     const start = passings[index - 1], end = passings[index];
     const interval = { start, end, ongoing: false,
       days: (utcDay(end.date) - utcDay(start.date)) / 86400000 };
     if (!longest || interval.days > longest.days) longest = interval;
-    // Compare elapsed minutes when both timings are usable. Historical
-    // date-only gaps keep their calendar-day measure, explicitly qualified.
-    const minutes=start.timing&&end.timing?(end.timing.ms-start.timing.ms)/60000:null;
-    if(minutes!==null&&minutes>0) {
+    // Date-only events retain their nominal calendar-day comparison. An
+    // unresolved same-day pair is not proof of a zero-minute interval.
+    if(!start.timing||!end.timing)compareShortest(
+      {...interval,...(interval.days===0?{sameDayUnknown:true}:{})});
+  }
+  // Compare separately in UTC. A death dated tomorrow in its source locality
+  // can actually precede a death dated today elsewhere. Never sort UTC
+  // instants by the source-local date first, or change the calendar drought.
+  const timed=passings.filter(p=>p.timing).sort((a,b)=>a.timing.ms-b.timing.ms);
+  for(let i=1;i<timed.length;i++){
+    const start=timed[i-1],end=timed[i];
+    const days=Math.abs(utcDay(end.date)-utcDay(start.date))/86400000;
+    const minutes=(end.timing.ms-start.timing.ms)/60000;
+    const interval={start,end,days,ongoing:false};
+    if(minutes===0){
+      interval.sameDayUnknown=true;
+      // Equal estimates do not prove actual simultaneous passings.
+      interval.minutes=0;
+    }else{
       interval.minutes=minutes;
       interval.estimated=start.timing.kind!=='verified-time'||end.timing.kind!=='verified-time';
-    } else if(interval.days===0)interval.sameDayUnknown=true;
-    const rank=i=>i.minutes??i.days*1440;
-    if (!shortest || rank(interval)<rank(shortest)) shortest = interval;
+      // A date-only event may fall between these endpoints: retain the
+      // candidate interval but describe its order as provisional.
+      const lo=Math.min(utcDay(start.date),utcDay(end.date));
+      const hi=Math.max(utcDay(start.date),utcDay(end.date));
+      if(passings.some(p=>!p.timing&&utcDay(p.date)>=lo&&utcDay(p.date)<=hi))interval.estimated=true;
+    }
+    compareShortest(interval);
   }
   if (passings.length) {
     const start = passings[passings.length - 1];
@@ -405,7 +428,7 @@ export async function mountCelebration() {
     const unit=document.querySelector('#passing-recess-short-unit');
     let qualifier='';
     if(interval.sameDayUnknown) {
-      count.textContent='Same day';unit.textContent='';
+      count.textContent=interval.start.date===interval.end.date?'Same day':'Unresolved';unit.textContent='';
       qualifier=' · order and elapsed time unresolved';
     }else if(Number.isFinite(interval.minutes)){
       const hours=interval.minutes>=60;

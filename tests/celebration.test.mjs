@@ -424,3 +424,18 @@ test('publication proxy does not resolve January season boundary or become a ver
   assert.equal(p.actualDeathAt,undefined);
   assert.equal(passingTiming({...p,deathTiming:{...p.deathTiming,at:'2027-01-15T22:00:00'}},p.actualDeathDate),null);
 });
+
+
+test('Briefest Recess compares reported instants in UTC even across different source-local dates',()=>{
+  const timing=(at)=>({kind:'reported-time',at,sourceUrl:'https://example.test/report',sourceLabel:'Reported clock time',verifiedOn:'2026-11-12'});
+  const fixture={year:2026,asOf:'2026-11-12',members:[{id:'fish',name:'Member',picks:[
+    {pick:2,name:'Later',born:'1940-01-01',actualDeathDate:'2026-11-10',deathTiming:timing('2026-11-10T23:00:00Z')},
+    {pick:3,name:'Earlier',born:'1940-01-02',actualDeathDate:'2026-11-11',deathTiming:timing('2026-11-11T00:30:00+02:00')}
+  ]}]};
+  const {shortest,longest}=seasonPassingIntervals(fixture,null,'2026-11-12');
+  assert.equal(shortest.start.person.name,'Earlier');
+  assert.equal(shortest.end.person.name,'Later');
+  assert.equal(shortest.minutes,30);
+  assert.equal(shortest.estimated,true);
+  assert.equal(longest.days,1);
+});
