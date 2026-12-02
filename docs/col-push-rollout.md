@@ -20,7 +20,7 @@
 - /push/onesignal/OneSignalSDKWorker.js: dedicated permanent service worker at /push/onesignal/ with no root-scope caching or interception of unrelated pages.
 - /col-push.mjs: one optional subscription panel on celebration.html. The compact, default-collapsed “Stay in the loop” row is below all content, above the footer, with a top introductory jump link. Any visitor can manage voluntary subscriptions. iPhone and Android setup and unsubscribe instructions are inside the disclosure; the SDK still loads only after consent.
 - /data/col-push-config.json: public, non-secret mode and OneSignal app ID; now mode `public` with the existing Stammtisch OneSignal app ID.
-- /.github/workflows/celebration-push.yml: independent workflow, manual pilot-test action, scheduled retry at 29 minutes past the hour UTC, and successful CoL publisher completion trigger. It cannot delay or undo the separate CoL website publisher.
+- [Push workflow](../.github/workflows/celebration-push.yml) runs after successful Sheet monitor completions and register changes on `main`, with a recovery check every six hours at minute 29 UTC. The manual pilot-test action remains separate from website publication.
 - /scripts/col-push-delivery.py: no-send first live checkpoint, site-publication verification, material-data hashes, message composition, persistent issue-based delivery acknowledgement, UUIDv4 OneSignal deduplication, and 25-day maximum safe retry window.
 - Automated Node and Python tests guard the off state, audience, pilot-only sending, public go-live gate, invalid recipient lists, stale-public-site blocking and lost-acknowledgement retry.
 
