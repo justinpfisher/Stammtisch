@@ -530,16 +530,29 @@ def main():
     parser.add_argument("--status", type=pathlib.Path, required=True)
     parser.add_argument("--checked-at", required=True)
     parser.add_argument("--disable-research", action="store_true")
+    parser.add_argument("--web-research-state", type=pathlib.Path)
     args = parser.parse_args()
     workbook = json.loads(args.workbook.read_text(encoding="utf-8"))
     existing = json.loads(args.existing.read_text(encoding="utf-8"))
     confirmations = json.loads(args.confirmations.read_text(encoding="utf-8"))
     corrections = json.loads(args.club_state.read_text(encoding="utf-8"))
     datetime.fromisoformat(args.checked_at.replace("Z", "+00:00"))
+    researcher = None
+    if args.web_research_state and args.web_research_state.is_file():
+        # Cached, already checked public sources are reusable; never call the
+        # paid provider here. A missing/unreadable cache keeps the free path.
+        try:
+            import os
+            web = load_module("research-col-death-web.py", "col_web_evidence")
+            state = web.read_state(args.web_research_state, os.environ["MONITOR_STATE_KEY"])
+            researcher = lambda name, born, known: (
+                web.cached_evidence(state, name, born, known) or verifier.research(name, born, known))
+        except Exception:
+            researcher = None
     try:
         result, data, combined = prepare(workbook, existing, confirmations, args.checked_at,
                                          allow_research=not args.disable_research,
-                                         corrections=corrections)
+                                         corrections=corrections, researcher=researcher)
     except Exception as exc:
         # No private names, values, formulas, dates, or source snippets in public
         # GitHub logs/issues. The failure label is a fixed, allowlisted code.

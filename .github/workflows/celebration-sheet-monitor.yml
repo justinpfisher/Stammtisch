@@ -11,6 +11,8 @@ on:
       - 'scripts/sync-celebration-sheet.py'
       - 'scripts/import-celebration.py'
       - 'scripts/verify-celebration-death.py'
+      - 'scripts/research-col-death-web.py'
+      - 'tests/test_col_death_web.py'
       - 'scripts/verify-celebration-publication.py'
       - 'tests/test_sheet_monitor.py'
       - 'tests/test_site_sync.py'
@@ -104,6 +106,59 @@ jobs:
           publication_inputs_changed="$(python -c "import json; print(str(json.load(open('monitor-result.json'))['publicationInputsChanged']).lower())")"
           printf 'publication_inputs_changed=%s\n' "$publication_inputs_changed" >> "$GITHUB_OUTPUT"
         id: compare
+      - name: Prepare bounded independent web research (only when authorised)
+        id: death_research
+        if: success() && inputs.initialize != true && vars.COL_DEATH_WEB_SEARCH_ENABLED == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COL_DEATH_OPENAI_API_KEY: ${{ secrets.COL_DEATH_OPENAI_API_KEY }}
+        run: |
+          if [ -z "$COL_DEATH_OPENAI_API_KEY" ]; then
+            echo 'Web research credential unavailable; retain existing safe verifier.'
+            exit 0
+          fi
+          for kind in reserved result; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=celebration-death-research-$kind&per_page=100" --jq '.artifacts' > "monitor-state/research-$kind.json"
+          done
+          latest="$(jq -cs 'add | sort_by(.created_at,.id) | last // {}' monitor-state/research-reserved.json monitor-state/research-result.json)"
+          if [ "$(echo "$latest" | jq -r '.expired // false')" = true ]; then
+            echo 'Previous research receipt expired; do not repeat uncertain calls.' >&2
+            exit 1
+          fi
+          url="$(echo "$latest" | jq -r '.archive_download_url // empty')"
+          if [ -n "$url" ]; then
+            gh api "$url" > monitor-state/death-research.zip
+            unzip -p monitor-state/death-research.zip death-research.enc > monitor-state/death-research.enc
+            test -s monitor-state/death-research.enc
+          fi
+          python scripts/research-col-death-web.py plan --directory monitor-state
+      - name: Persist encrypted research reservation before any billed call
+        id: death_reservation
+        if: success() && steps.death_research.outcome == 'success' && steps.death_research.outputs.state == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: celebration-death-research-reserved
+          path: monitor-state/death-research.enc
+          if-no-files-found: error
+          retention-days: 30
+      - name: Search public sources for reserved unresolved identities
+        id: death_search
+        if: success() && steps.death_reservation.outcome == 'success' && steps.death_research.outputs.ready == 'true'
+        continue-on-error: true
+        env:
+          COL_DEATH_OPENAI_API_KEY: ${{ secrets.COL_DEATH_OPENAI_API_KEY }}
+        run: python scripts/research-col-death-web.py execute --directory monitor-state
+      - name: Retain encrypted research outcomes
+        if: success() && steps.death_search.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: celebration-death-research-result
+          path: monitor-state/death-research.enc
+          if-no-files-found: error
+          retention-days: 30
       - name: Reconcile current Sheet with published website data
         # A previous monitor baseline may already include edits missing from the site.
         # Run after every successful normal comparison, not just a new sheet diff.
@@ -112,7 +167,7 @@ jobs:
         run: |
           cp data/celebration.json monitor-state/previous-celebration.json
           checked="$(python -c "import json; print(json.load(open('monitor-result.json'))['checkedAt'])")"
-          python scripts/sync-celebration-sheet.py --workbook monitor-state/current-workbook.json --checked-at "$checked" --status monitor-state/site-sync-status.json
+          python scripts/sync-celebration-sheet.py --workbook monitor-state/current-workbook.json --checked-at "$checked" --status monitor-state/site-sync-status.json --web-research-state monitor-state/death-research.enc
           node scripts/qualify-col-sheet-sync.mjs --before monitor-state/previous-celebration.json --after data/celebration.json --club-state data/col-club-state.json --confirmations data/celebration-confirmations.json --checked-at "$checked" > monitor-state/prospective-check.json
       - name: Detect validated public data changes
         if: success() && steps.site_sync.outcome == 'success'
