@@ -1,4 +1,5 @@
 name: Celebration sheet monitor
+run-name: ${{ inputs.gmktec_request_id != '' && format('CoL GMKtec {0}', inputs.gmktec_request_id) || 'Celebration sheet monitor' }}
 
 on:
   # Reconcile once when this workflow is changed, including initial deployment.
@@ -33,6 +34,11 @@ on:
         required: true
         default: false
         type: boolean
+      gmktec_request_id:
+        description: Non-secret local scheduler request identifier; never initializes the baseline
+        required: false
+        type: string
+        default: ''
 
 permissions:
   actions: read
@@ -49,7 +55,11 @@ jobs:
   monitor:
     # Scheduled checks run by default after explicit baseline initialization.
     # Set CELEBRATION_SHEET_MONITOR_ENABLED=false only to pause them.
-    if: github.event_name == 'workflow_dispatch' || vars.CELEBRATION_SHEET_MONITOR_ENABLED != 'false'
+    # Only an explicit human dispatch (no scheduler request ID) may override a pause.
+    # An automatic dispatch cannot initialize or replace the encrypted baseline.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.gmktec_request_id == '')
+      || (vars.CELEBRATION_SHEET_MONITOR_ENABLED != 'false' && inputs.initialize != true)
     runs-on: ubuntu-latest
     env:
       GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON }}
