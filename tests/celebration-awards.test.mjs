@@ -198,6 +198,36 @@ test('Cavalcade button notes use the confirmed rule even when the imported sprea
   assert.match(distinctionReason(copycat), /actual date and time of death/);
 });
 
+test('the recorded December badge decision selects one Rainmaker and a provisional Copycat', () => {
+  const caine = pick('Michael Caine',{born:'1933-03-14',discoveryDate:'2026-12-01',actualDeathDate:'2026-12-01',
+    deathTiming:{kind:'reported-window',startAt:'2026-12-01T00:00:00+00:00',endAt:'2026-12-01T12:00:00+00:00'}});
+  const buffett = pick('Warren Buffett',{born:'1930-08-30',discoveryDate:'2026-12-01',actualDeathDate:'2026-12-01',
+    deathTiming:{kind:'publication-proxy',at:'2026-12-01T18:01:00-05:00'}});
+  const droughtStart = pick('Earlier discovery',{discoveryDate:'2026-10-06',actualDeathDate:'2026-10-06'});
+  const data = {...season([
+    {...member('fish',24,[buffett]),name:'Justin'},
+    {...member('marc',24,[caine]),name:'Marc'},
+    {...member('jerome',24,[droughtStart]),name:'Jerome'}
+  ]),asOf:'2026-12-02'};
+  const before = structuredClone(data);
+  const model = calculateAwards(data);
+  assert.equal(card(model,'rainmaker').value,'Marc');
+  assert.equal(card(model,'droughtmaker').value,'Jerome');
+  const copycat = card(model,'copycat');
+  assert.equal(copycat.value,'Justin');
+  assert.equal(copycat.status,'Provisional badge candidate');
+  assert.match(copycat.details.join(' '),/morning passing in London.*first verified publication.*6:01 p.m. Eastern.*proxy.*Exact death times remain unconfirmed/);
+  assert.deepEqual(data,before);
+
+  droughtStart.discoveryDate = '2026-10-07';
+  assert.equal(card(calculateAwards(data),'rainmaker').value,'Justin & Marc');
+  delete buffett.deathTiming;
+  assert.equal(card(calculateAwards(data),'copycat').value,'Recipient unconfirmed');
+  caine.actualDeathAt = '2026-12-01T11:00:00Z';
+  buffett.actualDeathAt = '2026-12-01T05:00:00-05:00';
+  assert.equal(card(calculateAwards(data),'copycat').value,'Marc');
+});
+
 test('Copycat uses actual chronology including timezone offsets, regardless of discovery order or pick position', () => {
   const data=season([
     member('a',24,[pick('Later',{pick:2,actualDeathAt:'2026-01-30T09:00:00-05:00',discoveryDate:'2026-02-01'})]),

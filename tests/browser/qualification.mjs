@@ -315,6 +315,29 @@ try{
           await noOverflow(page);
         }
       });
+      await check(browser,profile,'Reaper’s Recess methodology opens by keyboard or touch',async page=>{
+        await page.goto(origin+'/celebration.html');
+        const recess=page.locator('#passing-recess');
+        // This static fixture strips the page script and stands in for its successful register load.
+        await recess.evaluate(element=>{ element.hidden=false; });
+        const disclosure=recess.locator('details.passing-recess-method');
+        const summary=disclosure.locator('summary');
+        const source=disclosure.getByRole('link',{name:'WSMV',exact:true});
+        assert.ok(await recess.getByText('The Briefest Recess',{exact:true}).isVisible());
+        assert.equal(await disclosure.getAttribute('open'),null);
+        assert.equal(await source.isVisible(),false);
+        assert.ok((await summary.boundingBox()).height>=44);
+        if(profile.options.hasTouch) await summary.tap();
+        else { await summary.focus(); await page.keyboard.press('Enter'); }
+        assert.equal(await disclosure.getAttribute('open'),'');
+        assert.ok(await source.isVisible());
+        assert.ok(await disclosure.getByText('at least 12 hours 17 minutes',{exact:true}).isVisible());
+        await noOverflow(page);
+        if(profile.options.hasTouch) await summary.tap();
+        else await page.keyboard.press('Space');
+        assert.equal(await disclosure.getAttribute('open'),null);
+        assert.equal(await source.isVisible(),false);
+      });
       await check(browser,profile,'monthly-first homepage and discoverable site navigation',async page=>{
         await page.goto(origin+'/index.html');
         const hero=page.locator('main > section.monthly-hero');
