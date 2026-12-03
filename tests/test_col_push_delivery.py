@@ -414,6 +414,7 @@ class CoLPushTests(unittest.TestCase):
         fingerprints = {hashlib.sha256(e["idempotency_key"].encode()).hexdigest() for e in pending["events"]}
         with mock.patch.multiple(sender, HELD_BATCH_CREATED=pending["created_at"],
                                  HELD_BATCH_RECOVERY_RUN="123", HELD_PUSH_KEYS=fingerprints,
+                                 HELD_REISSUE_ORDER=tuple(sender.identity(pick) for pick in reversed(picks)),
                                  HELD_BATCH_DIGEST=sender.held_batch_fingerprint(pending, originals)), \
              mock.patch.object(sender.verify, "same_public_register", return_value=True) as verify:
             yield state, current, verify
@@ -434,6 +435,9 @@ class CoLPushTests(unittest.TestCase):
                     reservations = persisted[sender.HELD_REISSUE]["events"]
                     self.assertEqual(len(reservations), 2)
                     self.assertEqual(packet["idempotency_key"], reservations[len(seen_requests) - 1]["idempotency_key"])
+                    self.assertEqual(packet["headings"]["en"], original["events"][2 - len(seen_requests)]["title"])
+                    if len(seen_requests) == 2:
+                        self.assertEqual(reservations[0]["result"], "accepted")
                     self.assertNotIn(packet["idempotency_key"], {e["idempotency_key"] for e in original["events"]})
                     self.assertEqual(packet["app_id"], APP)
                     self.assertEqual(packet["included_segments"], ["Total Subscriptions"])
@@ -544,7 +548,8 @@ class CoLPushTests(unittest.TestCase):
     def test_reissue_retry_after_lost_ledger_ack_uses_same_key(self):
         with self.reissue_fixture() as (state, current, _):
             ledger = FakeLedger(state, fail_after_send=True, number=18)
-            with mock.patch.object(sender, "create_message", return_value=("accepted", APP)) as send, \
+            with mock.patch.object(sender, "create_message", side_effect=[
+                    ("accepted", APP), ("accepted", APP), ("accepted", str(uuid.uuid4()))]) as send, \
                  mock.patch.object(sender, "verify_created_message") as view:
                 with self.assertRaisesRegex(RuntimeError, "lost ledger"):
                     sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
@@ -594,6 +599,84 @@ class CoLPushTests(unittest.TestCase):
                         sender.live(current, COMMIT, APP, "fictional", FakeLedger(altered, number=18),
                                     reissue_run="457")
                 send.assert_not_called()
+
+    def test_reissue_stops_before_second_create_on_first_acceptance_readback_failure(self):
+        with self.reissue_fixture() as (state, current, _):
+            ledger = FakeLedger(state, number=18)
+            find = ledger.find
+            def stale_acceptance():
+                real = find()
+                saved = sender.parse(real["body"])
+                reservations = saved.get(sender.HELD_REISSUE, {}).get("events", [])
+                if reservations and reservations[0]["result"] == "accepted":
+                    return {**real, "body": sender.body(state)}
+                return real
+
+            with mock.patch.object(ledger, "find", side_effect=stale_acceptance), mock.patch.object(
+                    sender, "create_message", return_value=("accepted", APP)) as create, mock.patch.object(
+                    sender, "verify_created_message"):
+                with self.assertRaisesRegex(RuntimeError, "checkpoint could not be read back"):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                create.assert_called_once()
+            self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger), "pending_held_for_review")
+
+    def test_reissue_archives_verified_receipts_after_register_change_and_expiry(self):
+        with self.reissue_fixture() as (state, current, site):
+            ledger = FakeLedger(state, number=18)
+            update = ledger.update
+
+            def fail_archive(issue, candidate):
+                if candidate["pending"] is None:
+                    raise RuntimeError("Fictional archive write interrupted")
+                update(issue, candidate)
+
+            with mock.patch.object(ledger, "update", side_effect=fail_archive), mock.patch.object(
+                    sender, "create_message", side_effect=[("accepted", APP), ("accepted", str(uuid.uuid4()))]), \
+                 mock.patch.object(sender, "verify_created_message"):
+                with self.assertRaisesRegex(RuntimeError, "archive write interrupted"):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+            saved = sender.parse(ledger.record["body"])
+            self.assertEqual(saved["pending"], state["pending"])
+            self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger), "pending_held_for_review")
+            self.assertTrue(all(sender.verified_reissue_receipt(r) for r in saved[sender.HELD_REISSUE]["events"]))
+
+            changed = {**current, "year": 2027}
+            site.reset_mock()
+            with mock.patch.object(sender, "create_message") as create, mock.patch.object(
+                    sender, "verify_created_message") as view, mock.patch.object(
+                    sender, "key_is_fresh", return_value=False) as fresh:
+                damaged = copy.deepcopy(saved)
+                damaged[sender.HELD_REISSUE]["events"][1].pop("message_id")
+                with self.assertRaisesRegex(RuntimeError, "recorded reissue receipts"):
+                    sender.live(changed, COMMIT, APP, None, FakeLedger(damaged, number=18), reissue_run="457")
+                reopened = FakeLedger(saved, number=18)
+                self.assertEqual(sender.live(changed, COMMIT, APP, None, reopened, reissue_run="457"),
+                                 "held_reissue_both_provider_receipts_verified")
+                self.assertEqual(sender.live(changed, COMMIT, APP, None, reopened, reissue_run="458"),
+                                 "held_reissue_already_complete")
+                create.assert_not_called()
+                view.assert_not_called()
+                fresh.assert_not_called()
+                site.assert_not_called()
+            final = sender.parse(reopened.record["body"])
+            self.assertIsNone(final["pending"])
+            self.assertEqual(final[sender.HELD_REISSUE]["original"], state["pending"])
+            self.assertEqual(final["last_commit"], state["last_commit"])
+            self.assertEqual(final["last_digest"], state["last_digest"])
+
+            def eligible(previous, data, seen, not_before, *, confirmations):
+                self.assertIs(previous, current)
+                self.assertEqual(seen, set(sender.HELD_REISSUE_ORDER))
+                return [{"event_id": "fictional-unrelated", "title": "Later fictional alert",
+                         "message": "Fictional points", "url": sender.LINK}]
+
+            with mock.patch.object(sender, "historical", return_value=current) as historical, mock.patch.object(
+                    sender, "event_notifications", side_effect=eligible), mock.patch.object(
+                    sender, "send", return_value="accepted") as ordinary:
+                self.assertEqual(sender.live(changed, COMMIT, APP, "fictional", reopened), "accepted")
+                historical.assert_called_once_with(state["last_commit"])
+                ordinary.assert_called_once()
+                self.assertEqual(ordinary.call_args.args[1]["headings"]["en"], "Later fictional alert")
 
     def test_held_reissue_rejects_automatic_and_rerun_context(self):
         import os

@@ -30,6 +30,7 @@ HELD_BATCH_DIGEST = "cb076bef01ceace558346ef4afd5eff629d10ff1779fd864ca25134005d
 HELD_BATCH_CREATED = "2026-12-02T07:05:15.168022+00:00"
 HELD_BATCH_RECOVERY_RUN = "46900024059"
 HELD_REISSUE = "held_378_reissue"
+HELD_REISSUE_ORDER = ("michael caine:1933-03-14", "warren buffett:1930-08-30")
 
 
 class OneSignalUnknownResponse(RuntimeError):
@@ -274,7 +275,7 @@ def payload(app_id, text, key, recipients="public", title="Stammtisch CoL pilot 
 
 
 def valid_message_id(value):
-    return isinstance(value, str) and UUID.fullmatch(value) and uuid.UUID(value).version == 4
+    return isinstance(value, str) and UUID.fullmatch(value) is not None and uuid.UUID(value).version == 4
 
 
 def create_message(key, data):
@@ -357,9 +358,18 @@ def held_batch_fingerprint(pending, packets):
     return hashlib.sha256(frozen).hexdigest()
 
 
+def verified_reissue_receipt(event):
+    return (event["result"] == "accepted" and event.get("create_outcome") == "accepted"
+            and valid_message_id(event.get("message_id"))
+            and str(event.get("create_run", "")).isdecimal()
+            and str(event.get("result_run", "")).isdecimal())
+
+
 def reissue_complete(record):
-    return ("original" in record and len(record["events"]) == 2
-            and all(event["result"] == "accepted" for event in record["events"]))
+    events = record["events"]
+    return ("original" in record and tuple(event["event_id"] for event in events) == HELD_REISSUE_ORDER
+            and all(verified_reissue_receipt(event) for event in events)
+            and len({event["message_id"].lower() for event in events}) == 2)
 
 
 def persist_reissue(ledger, issue, state):
@@ -373,32 +383,37 @@ def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
     if not issue or issue.get("number") != 18 or not state or state["version"] != 2:
         raise RuntimeError("The exact held batch is unavailable")
     reissue = state.get(HELD_REISSUE)
-    if reissue is not None and reissue_complete(reissue):
-        return "held_reissue_already_complete"
-    pending = state.get("pending")
+    archived = reissue is not None and "original" in reissue
+    pending = reissue["original"] if archived else state.get("pending")
     if (not pending or pending["created_at"] != HELD_BATCH_CREATED
             or pending.get("recovery_run") != HELD_BATCH_RECOVERY_RUN):
         raise RuntimeError("The exact held batch is unavailable")
-    if not api_key or not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
-        raise RuntimeError("The reissue credential or checkpoint could not be verified")
+    if not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
+        raise RuntimeError("The reissue checkpoint could not be verified")
     events = pending["events"]
     old_keys = {event["idempotency_key"].lower() for event in events}
     identities = {event["event_id"] for event in events}
-    if (len(events) != 2 or len(identities) != 2
+    if (len(events) != 2 or identities != set(HELD_REISSUE_ORDER)
             or {hashlib.sha256(key.encode()).hexdigest() for key in old_keys} != HELD_PUSH_KEYS
-            or any(event["result"] != "no_recipients" for event in events)
-            or identities.intersection(state["seen_events"])):
+            or any(event["result"] != "no_recipients" for event in events)):
         raise RuntimeError("The original no-recipient pair has changed")
     original_packets = [payload(app_id, event["message"], event["idempotency_key"],
                                 title=event["title"], url=event["url"], held_recovery=True)
                         for event in events]
     if held_batch_fingerprint(pending, original_packets) != HELD_BATCH_DIGEST:
         raise RuntimeError("The original app or packets could not be verified")
-    if (digest(current) != pending["digest"] or not identities.issubset(known_passings(current))
-            or not verify.same_public_register(current, commit, attempts=2, pause=4)):
-        raise RuntimeError("The live register differs from the held batch")
+    seen = set(state["seen_events"])
+    if (archived and not identities.issubset(seen)) or (not archived and identities.intersection(seen)):
+        raise RuntimeError("The original event acknowledgements do not match the recovery state")
+    by_id = {event["event_id"]: event for event in events}
+    events = [by_id[event_id] for event_id in HELD_REISSUE_ORDER]
 
     new_batch = reissue is None
+    receipt_only = not new_batch and all(r["result"] == "accepted" for r in reissue["events"])
+    if not receipt_only and (not api_key or digest(current) != pending["digest"]
+                             or not identities.issubset(known_passings(current))
+                             or not verify.same_public_register(current, commit, attempts=2, pause=4)):
+        raise RuntimeError("The live register or credential does not match the held batch")
     if new_batch:
         reissue = {"created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "reserved_run": run_id,
                    "events": [{"event_id": event["event_id"], "idempotency_key": str(uuid.uuid4()),
@@ -409,9 +424,8 @@ def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
     keys = [r["idempotency_key"] for r in reservations]
     normalized_keys = {key.lower() for key in keys}
     if (len(normalized_keys) != 2 or old_keys.intersection(normalized_keys)
-            or any(not UUID.fullmatch(key) or uuid.UUID(key).version != 4 for key in keys)
-            or not key_is_fresh(reissue["created_at"])):
-        raise RuntimeError("The reserved reissue keys or retry window could not be verified")
+            or any(not UUID.fullmatch(key) or uuid.UUID(key).version != 4 for key in keys)):
+        raise RuntimeError("The reserved reissue keys could not be verified")
     packets = [payload(app_id, event["message"], key, title=event["title"], url=event["url"])
                for event, key in zip(events, keys, strict=True)]
     packet_digest = held_batch_fingerprint(pending, [reissue["created_at"], packets])
@@ -421,8 +435,20 @@ def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
         persist_reissue(ledger, issue, state)
     if reissue["packet_digest"] != packet_digest:
         raise RuntimeError("The reserved reissue packets changed")
+    accepted = [r for r in reservations if r["result"] == "accepted"]
+    message_ids = [r["message_id"] for r in reservations if "message_id" in r]
+    if (any(not verified_reissue_receipt(r) for r in accepted)
+            or any(not valid_message_id(msg) for msg in message_ids)
+            or len({msg.lower() for msg in message_ids}) != len(message_ids)):
+        raise RuntimeError("The recorded reissue receipts could not be verified")
+    if archived:
+        if not reissue_complete(reissue):
+            raise RuntimeError("The archived reissue has incomplete receipts")
+        return "held_reissue_already_complete"
     if any(r["result"] not in (None, "accepted") for r in reservations):
         raise RuntimeError("Reissue is held after an unresolved provider result")
+    if not receipt_only and not key_is_fresh(reissue["created_at"]):
+        raise RuntimeError("The reserved reissue retry window has expired")
     for reservation, packet in zip(reservations, packets, strict=True):
         if reservation["result"] == "accepted":
             continue
@@ -441,22 +467,25 @@ def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
         verify_created_message(api_key, packet, reservation["message_id"])
         reservation["result"] = "accepted"
         reservation["result_run"] = run_id
-        ledger.update(issue, state)
+        # Do not attempt the next alert until this verified acceptance is durable.
+        persist_reissue(ledger, issue, state)
 
     # Move the original receipt intact and disarm reissue in the same ledger update.
     reissue["original"] = pending
+    if not reissue_complete(reissue):
+        raise RuntimeError("Both exact reissue receipts must verify before archival")
     state["seen_events"] = sorted(set(state["seen_events"]) | identities)
     state.update({"pending": None, "last_result": "accepted"})
-    ledger.update(issue, state)
+    persist_reissue(ledger, issue, state)
     return "held_reissue_both_provider_receipts_verified"
 
 
 def live(current, commit, app_id, api_key, ledger, confirmations=(), *, reissue_run=None):
-    current_hash = digest(current)
     issue = ledger.find()
     state = parse(issue["body"]) if issue else None
     if reissue_run is not None:
         return reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, reissue_run)
+    current_hash = digest(current)
     if state and state["version"] == 1 and state.get("pending"):
         raise RuntimeError("Legacy pending notification requires review; no broadcast")
     if state is None or state["version"] == 1:
