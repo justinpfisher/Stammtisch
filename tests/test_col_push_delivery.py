@@ -585,9 +585,11 @@ class CoLPushTests(unittest.TestCase):
     def test_reissue_refuses_expired_or_changed_reservation_before_retry(self):
         with self.reissue_fixture() as (state, current, _):
             ledger = FakeLedger(state, number=18)
-            with mock.patch.object(sender, "create_message", side_effect=sender.OneSignalUnknownResponse()):
+            with mock.patch.object(sender, "create_message", side_effect=sender.OneSignalUnknownResponse()) as create:
                 with self.assertRaises(sender.OneSignalUnknownResponse):
                     sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                create.assert_called_once()
+                self.assertEqual(create.call_args.args[1]["headings"]["en"], state["pending"]["events"][1]["title"])
             held = sender.parse(ledger.record["body"])
             with mock.patch.object(sender, "create_message") as send:
                 changed_time = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).isoformat()
@@ -653,6 +655,13 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(sender.live(changed, COMMIT, APP, None, reopened, reissue_run="457"),
                                  "held_reissue_both_provider_receipts_verified")
                 self.assertEqual(sender.live(changed, COMMIT, APP, None, reopened, reissue_run="458"),
+                                 "held_reissue_already_complete")
+                stale = FakeLedger(saved, number=18)
+                before_archive = copy.deepcopy(stale.record)
+                with mock.patch.object(stale, "find", side_effect=[stale.record, before_archive]):
+                    with self.assertRaisesRegex(RuntimeError, "checkpoint could not be read back"):
+                        sender.live(changed, COMMIT, APP, None, stale, reissue_run="459")
+                self.assertEqual(sender.live(changed, COMMIT, APP, None, stale, reissue_run="460"),
                                  "held_reissue_already_complete")
                 create.assert_not_called()
                 view.assert_not_called()
