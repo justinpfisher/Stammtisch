@@ -10,7 +10,7 @@
 - Android: use the CoL website in a supported browser, allow notifications when requested. Home Screen installation not ordinarily required.
 - Provider: OneSignal Web SDK v16 using its Custom Code web integration.
 - Subscriber permission: an explicit setting on the CoL page, followed by a browser permission prompt. OneSignal is loaded only after informed setup consent (or after returning with remembered consent).
-- Recipients: OneSignal's built-in Subscribed Users push segment after the public rollout. The site does not request or collect telephone numbers or email addresses. Anonymous browser subscriptions are managed by OneSignal.
+- Recipients: OneSignal's Total Subscriptions segment with web push explicitly enabled and native push channels disabled. The site does not request or collect telephone numbers or email addresses. Anonymous browser subscriptions are managed by OneSignal.
 - One notification per new passing: `Celebration of Life: [Celebrity]`, with each actual recipient and signed points. It links to that person’s stable commemoration anchor. Score corrections, ordinary edits, redeployments and historical records are silent. No estimated age-value points or member-total deltas are used.
 - GitHub Pages remains a static site. No custom server or API keys are embedded in its front-end files.
 
@@ -52,17 +52,21 @@ The owner explicitly approved public activation on October 8, 2026, after the su
 
 ## When notifications are sent
 
-- The independent push workflow is awakened by a successful Celebration sheet monitor run. It can also respond to an ordinary direct commit that changes the CoL JSON, or its hourly fallback run. For commits made with GitHub's built-in Actions token, the monitor-completion event and schedule provide the notification path.
+- The independent push workflow is awakened by a successful Celebration sheet monitor run. It can also respond to an ordinary direct commit that changes the CoL JSON, or its six-hour recovery check. For commits made with GitHub's built-in Actions token, the monitor-completion event and schedule provide the notification path.
 - It uses a permanent event ledger keyed by normalized celebrity name and birth date. All already-known passing identities are seeded without sending, including independently verified but unawarded records. Date corrections, point corrections, deletions/re-additions and deployments cannot replay a seeded or acknowledged event.
 - A new event must concern a person present in the activation baseline, newly acquire a group discovery date, have independent death evidence, and have discovery and death dates within the active window. Historical backfills and inserted historical rows are suppressed. New seasons/list identities need reviewed re-baselining, which itself sends nothing.
 - Awarded rows must be included in reconciled member totals, contain finite signed points, and satisfy the same centenary and double-point rules as the website; explicit reviewed allocations preserve Birthday Buffet and group-approved splits. Missing, unawarded, disputed or inconsistent points prevent sending. Partial allocations require a reviewed allocation decision. The original baseline remains available so a pending award can be confirmed later without being lost when another event sends.
 - No new confirmed event means no alert, even if the material register hash changes. One separate packet includes every recipient of each eligible celebrity; recipients are never truncated out of the message.
 - Before sending, it confirms the visitor-facing CoL JSON equals the current repository data. The notification is submitted through OneSignal with a UUIDv4 idempotency key.
-- A single public GitHub Issue tracks the acknowledged digest, activation baseline, known event identities and each pending event’s stable idempotency key. It contains only already-public CoL content and non-sensitive hashes, not OneSignal identifiers, phone numbers, emails or REST credentials.
+- The delivery ledger tracks the acknowledged digest, activation baseline, known event identities, stable idempotency keys and message-level recovery receipts. Subscriber identifiers, phone numbers, emails and REST credentials stay out of the ledger.
 - If an outbound request succeeds but GitHub fails to acknowledge it, the next run repeats the same OneSignal key within the provider's 30-day deduplication window. After 25 days, an unacknowledged send stops for manual review rather than risk a duplicate.
 - If the source changes *again* while an earlier push remains unacknowledged, the system stops for review rather than silently replacing or duplicating that unknown send.
 - If the provider returns no subscribers, the event can be acknowledged without claiming successful delivery to a phone.
 - A push failure opens or updates a metadata-only issue, without failing or rolling back the website publication.
+
+## Completed 3 December recovery
+
+The two originally unmatched alerts were sent once under the approved recovery. OneSignal recorded Michael Caine first at 04:23:29 UTC and Warren Buffett at 04:23:32 UTC. These are provider send times. Both original outcomes and the verified replacement receipts are retained in the delivery ledger. The one-time action has been retired. If the old reservations reappear or the archived pair lacks a verified receipt or permanent deduplication entry, the sender holds for review. [Production run](https://github.com/justinpfisher/Stammtisch/actions/runs/47034875839) · [Delivery ledger](https://github.com/justinpfisher/Stammtisch/issues/18) · [Incident #378](https://github.com/justinpfisher/Stammtisch/issues/378)
 
 ## Limits and privacy
 
@@ -70,7 +74,7 @@ The owner explicitly approved public activation on October 8, 2026, after the su
 - Free service tiers, browser background behaviour, vendor outages, privacy settings, Home Screen requirements and user preferences can all affect actual delivery.
 - The site itself is public, and public-mode subscribers may exceed six. No member-identification or login is required. A visitor can unsubscribe on their device.
 - OneSignal necessarily processes subscription identifiers and browser/device information. The website links to OneSignal's privacy policy and does not initiate the SDK before voluntary setup consent.
-- The GitHub scheduler is an hourly polling fallback, not a real-time guarantee. The primary signal is successful publication of the monitored CoL register.
+- The push workflow's GitHub schedule is a six-hour recovery check. The primary signal is successful publication of the monitored CoL register.
 - The approved Stammtisch crest icon is already installed in both app manifests; confirm it appears correctly with notifications on iPhone and Android during the device pilot.
 - If GitHub Actions runs are paused, disabled, or out of retention/permission scope, investigate and recover manually; the public site itself can continue to operate without notifications.
 
