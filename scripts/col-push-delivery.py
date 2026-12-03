@@ -29,6 +29,7 @@ HELD_PUSH_KEYS = frozenset({
 HELD_BATCH_DIGEST = "cb076bef01ceace558346ef4afd5eff629d10ff1779fd864ca25134005d189ca"
 HELD_BATCH_CREATED = "2026-12-02T07:05:15.168022+00:00"
 HELD_BATCH_RECOVERY_RUN = "46900024059"
+HELD_HISTORY_SINCE = dt.datetime(2026, 12, 2, 7, 5, 14, tzinfo=dt.timezone.utc)
 HELD_REISSUE = "held_378_reissue"
 HELD_REISSUE_ORDER = ("michael caine:1933-03-14", "warren buffett:1930-08-30")
 
@@ -42,6 +43,14 @@ class OneSignalUnknownResponse(RuntimeError):
 
 class OneSignalPartialDelivery(RuntimeError):
     """The provider created a message but reported recipient errors."""
+
+
+class OneSignalHistoryUnavailable(RuntimeError):
+    """The provider list did not establish complete history for the held window."""
+
+
+class OneSignalPriorMatch(RuntimeError):
+    """Provider history contains a possible match for an alert in the held pair."""
 
 
 def load(name, path):
@@ -336,6 +345,87 @@ def verify_created_message(key, data, message_id):
         raise OneSignalUnknownResponse()
 
 
+def require_clear_reissue_history(key, app_id, events):
+    # OneSignal's unfiltered offset-zero page sorts by creation time (queued_at),
+    # including messages that have yet to send. Require the whole page set to fit.
+    since = HELD_HISTORY_SINCE
+    started = dt.datetime.now(dt.timezone.utc)
+    if not dt.timedelta(0) <= started - since < dt.timedelta(days=30):
+        raise OneSignalHistoryUnavailable("The original window is outside provider retention")
+    request = Request(f"{BASE}?app_id={app_id}&limit=50&offset=0", headers={
+        "Authorization": "Key " + key, "Accept": "application/json",
+        "User-Agent": "Stammtisch-CoL-Push/1.0"})
+    try:
+        with urlopen(request, timeout=25) as response:
+            raw = response.read(1_000_001)
+        if len(raw) > 1_000_000:
+            raise OneSignalHistoryUnavailable("Provider history is too large to verify")
+        page = json.loads(raw)
+    except (OSError, ValueError):
+        raise OneSignalHistoryUnavailable("Provider history could not be read") from None
+    checked = dt.datetime.now(dt.timezone.utc)
+    if checked < started or checked - since >= dt.timedelta(days=30):
+        raise OneSignalHistoryUnavailable("Provider retention did not cover the lookup")
+    if not isinstance(page, dict):
+        raise OneSignalHistoryUnavailable("Provider history is not a collection")
+    records = page.get("notifications")
+    if (not isinstance(records, list) or len(records) > 50 or page.get("errors")
+            or type(page.get("total_count")) is not int or page["total_count"] != len(records)
+            or type(page.get("offset")) is not int or page["offset"] != 0
+            or type(page.get("limit")) is not int or page["limit"] != 50
+            or page.get("time_offset") or page.get("next_time_offset")):
+        raise OneSignalHistoryUnavailable("Complete first-page history could not be verified")
+
+    # Also inspect older retained rows. A previously queued message can still
+    # send inside the incident window even if its creation time was earlier.
+    titles_and_bodies = {unicodedata.normalize("NFKC", event[field]).strip().casefold()
+                        for event in events for field in ("title", "message")}
+    names = [re.compile(r"(?<!\w)" + re.escape(event["event_id"].rsplit(":", 1)[0]) + r"(?!\w)")
+             for event in events]
+    event_ids = {event["event_id"] for event in events}
+    links = {event["url"] for event in events}
+    anchors = {link.rsplit("#", 1)[-1] for link in links}
+    seen = set()
+    previous_time = int(checked.timestamp())
+    possible_match = False
+    for record in records:
+        if not isinstance(record, dict):
+            raise OneSignalHistoryUnavailable("A provider record could not be verified")
+        message_id, queued_at = record.get("id"), record.get("queued_at")
+        if (record.get("app_id") != app_id or not valid_message_id(message_id)
+                or message_id.lower() in seen or type(queued_at) is not int
+                or not 0 < queued_at <= previous_time):
+            raise OneSignalHistoryUnavailable("Provider scope, order, or creation time could not be verified")
+        seen.add(message_id.lower())
+        previous_time = queued_at
+        texts = set()
+        for field in ("headings", "contents"):
+            translations = record.get(field)
+            if translations is None:
+                continue
+            if not isinstance(translations, dict) or any(not isinstance(value, str) for value in translations.values()):
+                raise OneSignalHistoryUnavailable("Provider message wording could not be verified")
+            texts.update(unicodedata.normalize("NFKC", value).strip().casefold()
+                         for value in translations.values() if value.strip())
+        urls = [record[field] for field in ("url", "web_url") if record.get(field)]
+        if any(not isinstance(url, str) for url in urls) or not (texts or urls):
+            raise OneSignalHistoryUnavailable("Provider message identity could not be verified")
+        custom = record.get("data")
+        event_id = custom.get("event_id") if isinstance(custom, dict) else None
+        possible_match |= (
+            (isinstance(event_id, str) and event_id in event_ids)
+            or bool(texts & titles_and_bodies)
+            or any(pattern.search(value) for pattern in names for value in texts)
+            or any(url in links or ("#" in url and url.rsplit("#", 1)[-1] in anchors) for url in urls)
+        )
+    match_status = "possible" if possible_match else "none"
+    # OneSignal documents that View Messages excludes Journey-sent messages.
+    print(f"CoL held reissue history: coverage=view_messages_excludes_journeys matches={match_status} "
+          f"from={since.isoformat()} through={started.isoformat()}", flush=True)
+    if possible_match:
+        raise OneSignalPriorMatch("A matching notification is present in provider history")
+
+
 def historical(commit):
     if not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
         return None
@@ -415,6 +505,7 @@ def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
                              or not verify.same_public_register(current, commit, attempts=2, pause=4)):
         raise RuntimeError("The live register or credential does not match the held batch")
     if new_batch:
+        require_clear_reissue_history(api_key, app_id, events)
         reissue = {"created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "reserved_run": run_id,
                    "events": [{"event_id": event["event_id"], "idempotency_key": str(uuid.uuid4()),
                                "result": None} for event in events]}

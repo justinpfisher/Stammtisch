@@ -20,6 +20,17 @@ APP = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 COMMIT = "a" * 40
 
 
+def history_page(records=(), **overrides):
+    page = {"notifications": list(records), "total_count": len(records), "offset": 0, "limit": 50}
+    return io.BytesIO(json.dumps({**page, **overrides}).encode())
+
+
+def history_record(**fields):
+    return {"app_id": APP, "id": str(uuid.uuid4()),
+            "queued_at": int(dt.datetime.now(dt.timezone.utc).timestamp()) - 1,
+            "headings": {"en": "An unrelated fictional notice"}, **fields}
+
+
 class FakeLedger:
     def __init__(self, state=None, fail_after_send=False, number=1):
         self.record = {"number": number, "body": sender.body(state)} if state else None
@@ -412,12 +423,21 @@ class CoLPushTests(unittest.TestCase):
                                     title=e["title"], url=e["url"], held_recovery=True)
                      for e in pending["events"]]
         fingerprints = {hashlib.sha256(e["idempotency_key"].encode()).hexdigest() for e in pending["events"]}
+        history_since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=2)
+
+        def empty_history(request, **_):
+            self.assertEqual(request.get_method(), "GET")
+            self.assertEqual(request.full_url, f"{sender.BASE}?app_id={APP}&limit=50&offset=0")
+            return history_page()
+
         with mock.patch.multiple(sender, HELD_BATCH_CREATED=pending["created_at"],
+                                 HELD_HISTORY_SINCE=history_since,
                                  HELD_BATCH_RECOVERY_RUN="123", HELD_PUSH_KEYS=fingerprints,
                                  HELD_REISSUE_ORDER=tuple(sender.identity(pick) for pick in reversed(picks)),
                                  HELD_BATCH_DIGEST=sender.held_batch_fingerprint(pending, originals)), \
              mock.patch.object(sender.verify, "same_public_register", return_value=True) as verify:
-            yield state, current, verify
+            with mock.patch.object(sender, "urlopen", side_effect=empty_history):
+                yield state, current, verify
 
     def test_reissue_verifies_both_new_provider_receipts_and_disarms(self):
         with self.reissue_fixture() as (state, current, _):
@@ -427,6 +447,10 @@ class CoLPushTests(unittest.TestCase):
             receipt = {}
 
             def network(req, **_):
+                if req.full_url == f"{sender.BASE}?app_id={APP}&limit=50&offset=0":
+                    self.assertEqual(req.get_method(), "GET")
+                    self.assertEqual(ledger.updates, [])
+                    return history_page([history_record()])
                 if req.get_method() == "POST":
                     packet = json.loads(req.data)
                     seen_requests.append(packet)
@@ -455,7 +479,8 @@ class CoLPushTests(unittest.TestCase):
                                  "held_reissue_both_provider_receipts_verified")
                 self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
                                  "held_reissue_already_complete")
-                self.assertEqual([c.args[0].get_method() for c in provider.call_args_list], ["POST", "GET", "POST", "GET"])
+                self.assertEqual([c.args[0].get_method() for c in provider.call_args_list],
+                                 ["GET", "POST", "GET", "POST", "GET"])
             stored = sender.parse(ledger.record["body"])
             self.assertIsNone(stored["pending"])
             self.assertEqual(stored[sender.HELD_REISSUE]["original"], original)
@@ -463,6 +488,50 @@ class CoLPushTests(unittest.TestCase):
             self.assertEqual(stored["seen_events"], sorted(e["event_id"] for e in original["events"]))
             self.assertEqual(stored["last_commit"], state["last_commit"])
             self.assertEqual(stored["last_digest"], state["last_digest"])
+
+    def test_reissue_stops_before_reserving_if_a_matching_alert_is_queued(self):
+        with self.reissue_fixture() as (state, current, _):
+            event = state["pending"]["events"][0]
+            for identity in ({"headings": {"en": event["title"]}},
+                             {"web_url": event["url"]},
+                             {"contents": {"en": event["message"]}}):
+                with self.subTest(fields=list(identity)), mock.patch.object(
+                        sender, "urlopen", return_value=history_page([history_record(
+                            send_after=int(dt.datetime.now(dt.timezone.utc).timestamp()) + 3600,
+                            completed_at=None, **identity)])) as provider, mock.patch.object(
+                        sender, "create_message") as create:
+                    ledger = FakeLedger(state, number=18)
+                    with self.assertRaises(sender.OneSignalPriorMatch):
+                        sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                    self.assertEqual(ledger.updates, [])
+                    self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger),
+                                     "pending_held_for_review")
+                    provider.assert_called_once()
+                    create.assert_not_called()
+
+    def test_reissue_stops_before_reserving_if_history_coverage_is_incomplete(self):
+        with self.reissue_fixture() as (state, current, _), mock.patch.object(sender, "create_message") as create:
+            cases = (history_page([history_record()], total_count=51),
+                     history_page(offset=50),
+                     history_page([history_record(queued_at=None)]),
+                     history_page([history_record(app_id=str(uuid.uuid4()))]),
+                     history_page([history_record(queued_at=1), history_record(queued_at=2)]))
+            for reply in cases:
+                with mock.patch.object(sender, "urlopen", return_value=reply) as provider:
+                    ledger = FakeLedger(state, number=18)
+                    with self.assertRaises(sender.OneSignalHistoryUnavailable):
+                        sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                    self.assertEqual(ledger.updates, [])
+                    provider.assert_called_once()
+            with mock.patch.object(sender, "HELD_HISTORY_SINCE",
+                                   dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=31)), mock.patch.object(
+                    sender, "urlopen") as provider:
+                ledger = FakeLedger(state, number=18)
+                with self.assertRaises(sender.OneSignalHistoryUnavailable):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                self.assertEqual(ledger.updates, [])
+                provider.assert_not_called()
+            create.assert_not_called()
 
     def test_reissue_refuses_mismatch_before_reserving(self):
         with self.reissue_fixture() as (state, current, verify), mock.patch.object(sender, "create_message") as send:
@@ -519,6 +588,9 @@ class CoLPushTests(unittest.TestCase):
             def network(request, **_):
                 method = request.get_method()
                 methods.append(method)
+                if request.full_url == f"{sender.BASE}?app_id={APP}&limit=50&offset=0":
+                    self.assertEqual(method, "GET")
+                    return history_page()
                 if method == "POST":
                     packet = json.loads(request.data)
                     message_id = message_ids[len(receipts)]
@@ -528,7 +600,7 @@ class CoLPushTests(unittest.TestCase):
                 message_id = request.full_url.split("/")[-1].split("?", 1)[0]
                 saved = sender.parse(ledger.record["body"])[sender.HELD_REISSUE]["events"]
                 self.assertIn(message_id, [item.get("message_id") for item in saved])
-                if methods == ["POST", "GET", "POST", "GET"]:
+                if methods == ["GET", "POST", "GET", "POST", "GET"]:
                     raise TimeoutError("Fictional View timeout")
                 return io.BytesIO(json.dumps(receipts[message_id]).encode())
 
@@ -543,7 +615,7 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger), "pending_held_for_review")
                 self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
                                  "held_reissue_both_provider_receipts_verified")
-            self.assertEqual(methods, ["POST", "GET", "POST", "GET", "GET"])
+            self.assertEqual(methods, ["GET", "POST", "GET", "POST", "GET", "GET"])
 
     def test_reissue_retry_after_lost_ledger_ack_uses_same_key(self):
         with self.reissue_fixture() as (state, current, _):
