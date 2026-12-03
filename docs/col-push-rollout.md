@@ -11,7 +11,7 @@
 - Provider: OneSignal Web SDK v16 using its Custom Code web integration.
 - Subscriber permission: an explicit setting on the CoL page, followed by a browser permission prompt. OneSignal is loaded only after informed setup consent (or after returning with remembered consent).
 - Recipients: OneSignal's Total Subscriptions segment with web push explicitly enabled and native push channels disabled. The site does not request or collect telephone numbers or email addresses. Anonymous browser subscriptions are managed by OneSignal.
-- One notification per new passing: `Celebration of Life: [Celebrity]`, with each actual recipient and signed points. It links to that person’s stable commemoration anchor. Score corrections, ordinary edits, redeployments and historical records are silent. No estimated age-value points or member-total deltas are used.
+- One notification per new passing: `[Celebrity]: Celebration of Life`, with each actual recipient and signed points. It links to that person’s stable commemoration anchor. Score corrections, ordinary edits, redeployments and historical records are silent. No estimated age-value points or member-total deltas are used.
 - GitHub Pages remains a static site. No custom server or API keys are embedded in its front-end files.
 
 ## Prepared code
