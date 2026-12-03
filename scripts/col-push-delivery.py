@@ -179,7 +179,7 @@ def event_notifications(before, after, seen, not_before, confirmations=()):
         # Never truncate away a recipient or their signed points.
         if len(message) > 240:
             continue
-        events.append({"event_id": key, "title": "Celebration of Life: " + person["name"],
+        events.append({"event_id": key, "title": f"{person['name']}: Celebration of Life",
                        "message": message, "url": LINK + "#" + anchor(person)})
     return events
 

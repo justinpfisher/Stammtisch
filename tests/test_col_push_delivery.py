@@ -75,12 +75,26 @@ class CoLPushTests(unittest.TestCase):
     def events(self, old, new):
         return sender.event_notifications(old, new, set(sender.known_passings(old)), old["asOf"])
 
-    def test_new_event_has_actual_signed_points_and_person_link(self):
+    def test_new_alert_sends_name_first_with_actual_points_and_person_link(self):
         old, new = self.event_data()
         event, = self.events(old, new)
-        self.assertEqual(event["title"], "Celebration of Life: Pilot Example")
-        self.assertEqual(event["message"], "Matt receives +54 points.")
-        self.assertEqual(event["url"], sender.LINK + "#commemoration-pilot-example-1980-01-01")
+        self.assertEqual(event["event_id"], "pilot example:1980-01-01")
+        ledger = FakeLedger(self.state(old))
+        response = io.BytesIO(json.dumps({"id": APP}).encode())
+        with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
+             mock.patch.object(sender, "historical", return_value=old), \
+             mock.patch.object(sender, "urlopen", return_value=response) as provider:
+            self.assertEqual(sender.live(new, COMMIT, APP, "test", ledger), "accepted")
+
+        provider.assert_called_once()
+        request = provider.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        packet = json.loads(request.data)
+        self.assertEqual(packet["headings"], {"en": "Pilot Example: Celebration of Life"})
+        self.assertEqual(packet["contents"], {"en": "Matt receives +54 points."})
+        self.assertEqual(packet["url"], sender.LINK + "#commemoration-pilot-example-1980-01-01")
+        self.assertEqual(packet["idempotency_key"], ledger.updates[0]["pending"]["events"][0]["idempotency_key"])
+        self.assertIn(event["event_id"], sender.parse(ledger.record["body"])["seen_events"])
 
     def test_published_compact_evidence_reuses_only_the_matching_confirmation(self):
         old, new = self.event_data()
@@ -227,6 +241,26 @@ class CoLPushTests(unittest.TestCase):
         self.assertEqual(keys[0], keys[1])
         self.assertEqual(str(__import__("uuid").UUID(keys[0], version=4)), keys[0])
         self.assertEqual(sender.parse(ledger.record["body"])["last_digest"], sender.digest(current))
+
+    def test_pending_retry_keeps_its_original_title_and_key(self):
+        old, current = self.event_data()
+        event, = self.events(old, current)
+        prior_title = "Celebration of Life: Pilot Example"
+        key = str(uuid.uuid4())
+        state = self.state(old)
+        state["pending"] = {"digest": sender.digest(current), "commit": COMMIT,
+                            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "events": [{**event, "title": prior_title, "idempotency_key": key, "result": None}]}
+        ledger = FakeLedger(state)
+        with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
+             mock.patch.object(sender, "event_notifications") as generate, \
+             mock.patch.object(sender, "send", return_value="accepted") as send:
+            self.assertEqual(sender.live(current, COMMIT, APP, "test", ledger), "accepted")
+
+        generate.assert_not_called()
+        send.assert_called_once_with("test", sender.payload(APP, event["message"], key,
+                                                           title=prior_title, url=event["url"]))
+        self.assertEqual(ledger.updates[0]["pending"]["events"][0]["title"], prior_title)
 
     def test_expired_pending_retry_stops_to_avoid_duplicate_send(self):
         old = copy.deepcopy(DATA)
