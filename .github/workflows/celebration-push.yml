@@ -22,11 +22,6 @@ on:
         required: true
         type: boolean
         default: false
-      reissue_held_378:
-        description: "Resume the authorized one-time reissue of the two exact held alerts"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -60,13 +55,8 @@ jobs:
         run: |
           set -eu
           action=check
-          if [ "${{ github.event_name }}" = 'workflow_dispatch' ]; then
-            if [ "${{ inputs.reissue_held_378 }}" = 'true' ]; then
-              [ "${{ inputs.pilot_test }}" != 'true' ] || exit 1
-              action=reissue-held-378
-            elif [ "${{ inputs.pilot_test }}" = 'true' ]; then
-              action=pilot-test
-            fi
+          if [ "${{ github.event_name }}" = 'workflow_dispatch' ] && [ "${{ inputs.pilot_test }}" = 'true' ]; then
+            action=pilot-test
           fi
           python scripts/col-push-delivery.py --action "$action"
       - name: Open or update a metadata-only push failure issue
