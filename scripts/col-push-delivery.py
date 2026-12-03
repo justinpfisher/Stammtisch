@@ -28,6 +28,8 @@ HELD_PUSH_KEYS = frozenset({
 })
 HELD_BATCH_DIGEST = "cb076bef01ceace558346ef4afd5eff629d10ff1779fd864ca25134005d189ca"
 HELD_BATCH_CREATED = "2026-12-02T07:05:15.168022+00:00"
+HELD_BATCH_RECOVERY_RUN = "46900024059"
+HELD_REISSUE = "held_378_reissue"
 
 
 class OneSignalUnknownResponse(RuntimeError):
@@ -339,52 +341,92 @@ def held_batch_fingerprint(pending, packets):
     return hashlib.sha256(frozen).hexdigest()
 
 
-def recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, run_id):
-    pending = state.get("pending") if state and state["version"] == 2 else None
-    if (not issue or issue.get("number") != 18 or not pending
-            or pending["created_at"] != HELD_BATCH_CREATED or "recovery_run" in pending):
-        raise RuntimeError("The exact held recovery is unavailable or was already attempted")
+def reissue_complete(record):
+    return ("original" in record and len(record["events"]) == 2
+            and all(event["result"] == "accepted" for event in record["events"]))
+
+
+def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, run_id):
+    if not issue or issue.get("number") != 18 or not state or state["version"] != 2:
+        raise RuntimeError("The exact held batch is unavailable")
+    reissue = state.get(HELD_REISSUE)
+    if reissue is not None and reissue_complete(reissue):
+        return "held_reissue_already_complete"
+    pending = state.get("pending")
+    if (not pending or pending["created_at"] != HELD_BATCH_CREATED
+            or pending.get("recovery_run") != HELD_BATCH_RECOVERY_RUN):
+        raise RuntimeError("The exact held batch is unavailable")
     if not api_key or not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
-        raise RuntimeError("The recovery credential or checkpoint could not be verified")
+        raise RuntimeError("The reissue credential or checkpoint could not be verified")
     events = pending["events"]
-    if len(events) != 2 or any(event["result"] is not None for event in events):
-        raise RuntimeError("The original unacknowledged pair has changed")
-    packets = [payload(app_id, event["message"], event["idempotency_key"],
-                       title=event["title"], url=event["url"], held_recovery=True)
-               for event in events]
-    if held_batch_fingerprint(pending, packets) != HELD_BATCH_DIGEST or not key_is_fresh(pending["created_at"]):
-        raise RuntimeError("The original app, payloads or safe retry window could not be verified")
-    current_hash = digest(current)
-    if current_hash != pending["digest"] or not verify.same_public_register(current, commit, attempts=2, pause=4):
+    old_keys = {event["idempotency_key"].lower() for event in events}
+    identities = {event["event_id"] for event in events}
+    if (len(events) != 2 or len(identities) != 2
+            or {hashlib.sha256(key.encode()).hexdigest() for key in old_keys} != HELD_PUSH_KEYS
+            or any(event["result"] != "no_recipients" for event in events)
+            or identities.intersection(state["seen_events"])):
+        raise RuntimeError("The original no-recipient pair has changed")
+    original_packets = [payload(app_id, event["message"], event["idempotency_key"],
+                                title=event["title"], url=event["url"], held_recovery=True)
+                        for event in events]
+    if held_batch_fingerprint(pending, original_packets) != HELD_BATCH_DIGEST:
+        raise RuntimeError("The original app or packets could not be verified")
+    if (digest(current) != pending["digest"] or not identities.issubset(known_passings(current))
+            or not verify.same_public_register(current, commit, attempts=2, pause=4)):
         raise RuntimeError("The live register differs from the held batch")
 
-    # Persist the one-shot claim before any provider request, including across workflow reruns.
-    pending["recovery_run"] = run_id
-    ledger.update(issue, state)
-    claimed = ledger.find()
-    if not claimed or claimed.get("number") != issue["number"] or parse(claimed["body"]).get("pending") != pending:
-        raise RuntimeError("The one-shot claim could not be read back")
-    for event, packet in zip(events, packets, strict=True):
-        result = send(api_key, packet, verify_receipt=True)
-        if result == "accepted_partial":
-            raise OneSignalPartialDelivery("Partial recovery delivery requires review")
-        event["result"] = result
+    new_batch = reissue is None
+    if new_batch:
+        reissue = {"created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "reserved_run": run_id,
+                   "events": [{"event_id": event["event_id"], "idempotency_key": str(uuid.uuid4()),
+                               "result": None} for event in events]}
+    reservations = reissue["events"]
+    if [r["event_id"] for r in reservations] != [e["event_id"] for e in events]:
+        raise RuntimeError("The new reservations do not match the held pair")
+    keys = [r["idempotency_key"] for r in reservations]
+    normalized_keys = {key.lower() for key in keys}
+    if (len(normalized_keys) != 2 or old_keys.intersection(normalized_keys)
+            or any(not UUID.fullmatch(key) or uuid.UUID(key).version != 4 for key in keys)
+            or not key_is_fresh(reissue["created_at"])):
+        raise RuntimeError("The reserved reissue keys or retry window could not be verified")
+    packets = [payload(app_id, event["message"], key, title=event["title"], url=event["url"])
+               for event, key in zip(events, keys, strict=True)]
+    packet_digest = held_batch_fingerprint(pending, [reissue["created_at"], packets])
+    if new_batch:
+        reissue["packet_digest"] = packet_digest
+        state[HELD_REISSUE] = reissue
         ledger.update(issue, state)
-    if any(event["result"] != "accepted" for event in events):
-        return "recovery_no_match_held_for_review"
+        claimed = ledger.find()
+        if not claimed or claimed.get("number") != issue["number"] or parse(claimed["body"]) != state:
+            raise RuntimeError("The reserved pair could not be read back")
+    if reissue["packet_digest"] != packet_digest:
+        raise RuntimeError("The reserved reissue packets changed")
+    if any(r["result"] not in (None, "accepted") for r in reservations):
+        raise RuntimeError("Reissue is held after a provider no-match or partial result")
+    for reservation, packet in zip(reservations, packets, strict=True):
+        if reservation["result"] == "accepted":
+            continue
+        result = send(api_key, packet, verify_receipt=True)
+        reservation["result"] = result
+        reservation["result_run"] = run_id
+        ledger.update(issue, state)
+        if result != "accepted":
+            raise RuntimeError("Reissue is held after a provider no-match or partial result")
 
-    state["seen_events"] = sorted(set(state["seen_events"]) | {event["event_id"] for event in events})
-    state.update({"last_digest": current_hash, "pending": None, "last_result": "accepted"})
+    # Move the original receipt intact and disarm reissue in the same ledger update.
+    reissue["original"] = pending
+    state["seen_events"] = sorted(set(state["seen_events"]) | identities)
+    state.update({"pending": None, "last_result": "accepted"})
     ledger.update(issue, state)
-    return "recovery_both_provider_receipts_verified"
+    return "held_reissue_both_provider_receipts_verified"
 
 
-def live(current, commit, app_id, api_key, ledger, confirmations=(), *, recovery_run=None):
+def live(current, commit, app_id, api_key, ledger, confirmations=(), *, reissue_run=None):
     current_hash = digest(current)
     issue = ledger.find()
     state = parse(issue["body"]) if issue else None
-    if recovery_run is not None:
-        return recover_held_batch(current, commit, app_id, api_key, ledger, issue, state, recovery_run)
+    if reissue_run is not None:
+        return reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, reissue_run)
     if state and state["version"] == 1 and state.get("pending"):
         raise RuntimeError("Legacy pending notification requires review; no broadcast")
     if state is None or state["version"] == 1:
@@ -396,6 +438,9 @@ def live(current, commit, app_id, api_key, ledger, confirmations=(), *, recovery
     if not isinstance(state.get("seen_events"), list) or not state.get("not_before"):
         raise RuntimeError("Invalid event checkpoint")
     pending = state.get("pending")
+    reissue = state.get(HELD_REISSUE)
+    if reissue is not None and not reissue_complete(reissue):
+        return "pending_held_for_review"
     if pending and any(
             hashlib.sha256(event["idempotency_key"].lower().encode()).hexdigest() in HELD_PUSH_KEYS
             for event in pending["events"]):
@@ -444,17 +489,17 @@ def live(current, commit, app_id, api_key, ledger, confirmations=(), *, recovery
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--action", choices=["check", "pilot-test", "recover-held-378"], default="check")
+    parser.add_argument("--action", choices=["check", "pilot-test", "reissue-held-378"], default="check")
     args = parser.parse_args()
     mode = os.getenv("COL_PUSH_DELIVERY_MODE", "off")
-    recovery_run = None
-    if args.action == "recover-held-378":
-        recovery_run = os.getenv("GITHUB_RUN_ID", "")
+    reissue_run = None
+    if args.action == "reissue-held-378":
+        reissue_run = os.getenv("GITHUB_RUN_ID", "")
         if (mode != "live" or os.getenv("GITHUB_EVENT_NAME") != "workflow_dispatch"
                 or os.getenv("GITHUB_REF") != "refs/heads/main" or os.getenv("GITHUB_RUN_ATTEMPT") != "1"
                 or os.getenv("GITHUB_REPOSITORY") != "justinpfisher/Stammtisch"
-                or os.getenv("GITHUB_ACTOR") != "justinpfisher" or not recovery_run.isdecimal()):
-            raise ValueError("Held recovery requires the owner's original main workflow dispatch")
+                or os.getenv("GITHUB_ACTOR") != "justinpfisher" or not reissue_run.isdecimal()):
+            raise ValueError("Held reissue requires an owner-authorized main workflow dispatch")
     if mode not in ("pilot", "live"):
         print("Web push inactive; no messages sent.")
         return 0
@@ -482,11 +527,11 @@ def main():
     current = json.loads((ROOT / "data/celebration.json").read_text(encoding="utf-8"))
     confirmations = json.loads((ROOT / "data/celebration-confirmations.json").read_text(encoding="utf-8"))
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if recovery_run is not None and commit != os.getenv("GITHUB_SHA"):
-        raise ValueError("Held recovery checkout changed after dispatch")
+    if reissue_run is not None and commit != os.getenv("GITHUB_SHA"):
+        raise ValueError("Held reissue checkout changed after dispatch")
     state = Ledger(os.getenv("GITHUB_REPOSITORY", ""), os.getenv("GH_TOKEN", ""))
     print("CoL push result: " + live(current, commit, app_id, secret, state, confirmations=confirmations,
-                                    recovery_run=recovery_run))
+                                    reissue_run=reissue_run))
     return 0
 
 

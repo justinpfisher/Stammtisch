@@ -1,4 +1,5 @@
 """Offline-only tests: none of these call the OneSignal or GitHub network."""
+import contextlib
 import copy
 import datetime as dt
 import hashlib
@@ -7,6 +8,7 @@ import io
 import json
 import pathlib
 import unittest
+import uuid
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).parents[1]
@@ -350,8 +352,8 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(ledger.record, original)
                 self.assertEqual(ledger.updates, [])
             ledger = FakeLedger(acknowledged, number=18)
-            with self.assertRaisesRegex(RuntimeError, "already attempted"):
-                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="124")
+            with self.assertRaisesRegex(RuntimeError, "exact held batch is unavailable"):
+                sender.live(DATA, COMMIT, APP, "fixture", ledger, reissue_run="124")
             self.assertEqual(ledger.updates, [])
             verify.assert_not_called()
             send.assert_not_called()
@@ -392,96 +394,166 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(ledger.updates[0]["pending"]["events"][0]["result"], "no_recipients")
                 self.assertIsNone(sender.parse(ledger.record["body"])["pending"])
 
-    def test_held_recovery_reuses_original_packets_and_reads_receipts_before_release(self):
-        state = self.pending_pair()
-        pending = state["pending"]
-        events = pending["events"]
-        packets = [{"app_id": APP, "target_channel": "push", "idempotency_key": event["idempotency_key"],
-                    "name": "Stammtisch CoL published update", "headings": {"en": event["title"]},
-                    "contents": {"en": event["message"]}, "url": event["url"], "ttl": 86400,
-                    "included_segments": ["Subscribed Users"]} for event in events]
-        message_ids = [APP, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeef"]
-        methods = []
-        ledger = FakeLedger(state, number=18)
+    @contextlib.contextmanager
+    def reissue_fixture(self):
+        picks = [{"name": f"Fictional Person {i}", "born": "1980-01-01",
+                  "dateOfPassing": "2026-12-02", "counted": True} for i in range(2)]
+        current = {"year": 2026, "asOf": "2026-12-02", "members": [{"picks": picks}]}
+        state = {"version": 2, "mode": "live", "last_digest": "b" * 64, "last_commit": "c" * 40,
+                 "seen_events": [], "not_before": "2026-12-01"}
+        pending = {"digest": sender.digest(current), "commit": COMMIT,
+                   "created_at": "2026-12-02T07:05:15+00:00", "recovery_run": "123",
+                   "events": [{"event_id": sender.identity(pick), "title": pick["name"],
+                               "message": "Fictional points", "url": sender.LINK + "#" + sender.anchor(pick),
+                               "idempotency_key": str(uuid.uuid4()), "result": "no_recipients"}
+                              for pick in picks]}
+        state["pending"] = pending
+        originals = [sender.payload(APP, e["message"], e["idempotency_key"],
+                                    title=e["title"], url=e["url"], held_recovery=True)
+                     for e in pending["events"]]
+        fingerprints = {hashlib.sha256(e["idempotency_key"].encode()).hexdigest() for e in pending["events"]}
+        with mock.patch.multiple(sender, HELD_BATCH_CREATED=pending["created_at"],
+                                 HELD_BATCH_RECOVERY_RUN="123", HELD_PUSH_KEYS=fingerprints,
+                                 HELD_BATCH_DIGEST=sender.held_batch_fingerprint(pending, originals)), \
+             mock.patch.object(sender.verify, "same_public_register", return_value=True) as verify:
+            yield state, current, verify
 
-        def provider(request, timeout):
-            methods.append(request.get_method())
-            index = (len(methods) - 1) // 2
-            if request.get_method() == "POST":
-                claim = sender.parse(ledger.record["body"])["pending"]
-                self.assertEqual(claim["recovery_run"], "123")
-                self.assertEqual(json.loads(request.data), packets[index])
-                return io.BytesIO(json.dumps({"id": message_ids[index]}).encode())
-            self.assertEqual(request.full_url, f"{sender.BASE}/{message_ids[index]}?app_id={APP}")
-            report = {"id": message_ids[index], "app_id": APP,
-                      "headings": packets[index]["headings"], "contents": packets[index]["contents"]}
-            return io.BytesIO(json.dumps(report).encode())
-
-        with mock.patch.object(sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
-                sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
-                sender.verify, "same_public_register", return_value=True), mock.patch.object(sender, "urlopen", side_effect=provider):
-            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123"),
-                             "recovery_both_provider_receipts_verified")
-            with self.assertRaisesRegex(RuntimeError, "already attempted"):
-                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="124")
-            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "no_change")
-
-        self.assertEqual(methods, ["POST", "GET", "POST", "GET"])
-        complete = sender.parse(ledger.record["body"])
-        self.assertIsNone(complete["pending"])
-        self.assertTrue({event["event_id"] for event in events} <= set(complete["seen_events"]))
-
-    def test_held_recovery_stops_on_changed_copy_and_claim_blocks_retry_after_uncertainty(self):
-        state = self.pending_pair()
-        pending = state["pending"]
-        events = pending["events"]
-        packets = [sender.payload(APP, event["message"], event["idempotency_key"],
-                                  title=event["title"], url=event["url"], held_recovery=True) for event in events]
-        fingerprints = {hashlib.sha256(event["idempotency_key"].encode()).hexdigest() for event in events}
-        with mock.patch.object(sender, "HELD_PUSH_KEYS", fingerprints), mock.patch.object(
-                sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
-                sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
-                sender.verify, "same_public_register", return_value=True), mock.patch.object(
-                sender, "urlopen", side_effect=[io.BytesIO(json.dumps({"id": APP}).encode()),
-                                               io.BytesIO(b'{"id":"unrelated"}')]) as network:
-            changed = copy.deepcopy(state)
-            changed["pending"]["events"][0]["title"] = "Different fictional copy"
-            with self.assertRaisesRegex(RuntimeError, "exact held recovery is unavailable"):
-                sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(state), recovery_run="123")
-            with self.assertRaisesRegex(RuntimeError, "original app, payloads"):
-                sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(changed, number=18), recovery_run="123")
-            network.assert_not_called()
-
+    def test_reissue_verifies_both_new_provider_receipts_and_disarms(self):
+        with self.reissue_fixture() as (state, current, _):
             ledger = FakeLedger(state, number=18)
-            with self.assertRaises(sender.OneSignalUnknownResponse):
-                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123")
-            with self.assertRaisesRegex(RuntimeError, "already attempted"):
-                sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="124")
-            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "pending_held_for_review")
-            self.assertEqual([call.args[0].get_method() for call in network.call_args_list], ["POST", "GET"])
-            stored = sender.parse(ledger.record["body"])["pending"]
-            self.assertEqual(stored["events"], events)
-            self.assertEqual(stored["recovery_run"], "123")
+            original = state["pending"]
+            seen_requests = []
+            receipt = {}
 
-    def test_held_recovery_records_no_match_and_keeps_ordinary_delivery_held(self):
-        state = self.pending_pair()
-        pending = state["pending"]
-        packets = [sender.payload(APP, event["message"], event["idempotency_key"],
-                                  title=event["title"], url=event["url"], held_recovery=True)
-                   for event in pending["events"]]
-        ledger = FakeLedger(state, number=18)
-        with mock.patch.object(sender, "HELD_BATCH_CREATED", pending["created_at"]), mock.patch.object(
-                sender, "HELD_BATCH_DIGEST", sender.held_batch_fingerprint(pending, packets)), mock.patch.object(
-                sender.verify, "same_public_register", return_value=True), mock.patch.object(
-                sender, "send", side_effect=["no_recipients", "accepted"]) as send:
-            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger, recovery_run="123"),
-                             "recovery_no_match_held_for_review")
-            self.assertEqual(send.call_count, 2)
-        stored = sender.parse(ledger.record["body"])
-        self.assertEqual(stored["seen_events"], state["seen_events"])
-        self.assertEqual([e["result"] for e in stored["pending"]["events"]], ["no_recipients", "accepted"])
+            def network(req, **_):
+                if req.get_method() == "POST":
+                    packet = json.loads(req.data)
+                    seen_requests.append(packet)
+                    persisted = sender.parse(ledger.record["body"])
+                    self.assertEqual(persisted["pending"], original)
+                    reservations = persisted[sender.HELD_REISSUE]["events"]
+                    self.assertEqual(len(reservations), 2)
+                    self.assertEqual(packet["idempotency_key"], reservations[len(seen_requests) - 1]["idempotency_key"])
+                    self.assertNotIn(packet["idempotency_key"], {e["idempotency_key"] for e in original["events"]})
+                    self.assertEqual(packet["app_id"], APP)
+                    self.assertEqual(packet["included_segments"], ["Total Subscriptions"])
+                    self.assertEqual(packet["target_channel"], "push")
+                    self.assertTrue(packet["isAnyWeb"])
+                    self.assertTrue(all(packet[k] is False for k in ("isIos", "isAndroid", "isHuawei", "isWP_WNS", "isAdm")))
+                    message_id = str(uuid.uuid4())
+                    receipt.update(id=message_id, app_id=APP, headings=packet["headings"], contents=packet["contents"])
+                    return io.BytesIO(json.dumps({"id": message_id}).encode())
+                self.assertIn(receipt["id"] + "?app_id=" + APP, req.full_url)
+                return io.BytesIO(json.dumps(receipt).encode())
 
-    def test_held_recovery_rejects_automatic_and_rerun_context(self):
+            with mock.patch.object(sender, "urlopen", side_effect=network) as provider:
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456"),
+                                 "held_reissue_both_provider_receipts_verified")
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
+                                 "held_reissue_already_complete")
+                self.assertEqual([c.args[0].get_method() for c in provider.call_args_list], ["POST", "GET", "POST", "GET"])
+            stored = sender.parse(ledger.record["body"])
+            self.assertIsNone(stored["pending"])
+            self.assertEqual(stored[sender.HELD_REISSUE]["original"], original)
+            self.assertEqual([r["result_run"] for r in stored[sender.HELD_REISSUE]["events"]], ["456", "456"])
+            self.assertEqual(stored["seen_events"], sorted(e["event_id"] for e in original["events"]))
+            self.assertEqual(stored["last_commit"], state["last_commit"])
+            self.assertEqual(stored["last_digest"], state["last_digest"])
+
+    def test_reissue_refuses_mismatch_before_reserving(self):
+        with self.reissue_fixture() as (state, current, verify), mock.patch.object(sender, "send") as send:
+            for field, change in (("title", "Changed fictional title"), ("result", None),
+                                  ("idempotency_key", str(uuid.uuid4()))):
+                altered = copy.deepcopy(state)
+                altered["pending"]["events"][0][field] = change
+                ledger = FakeLedger(altered, number=18)
+                with self.assertRaises(RuntimeError):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                self.assertEqual(ledger.updates, [])
+            for app, number, public in ((str(uuid.uuid4()), 18, True), (APP, 19, True), (APP, 18, False)):
+                verify.return_value = public
+                ledger = FakeLedger(state, number=number)
+                with self.assertRaises(RuntimeError):
+                    sender.live(current, COMMIT, app, "fictional", ledger, reissue_run="456")
+                self.assertEqual(ledger.updates, [])
+            send.assert_not_called()
+
+    def test_reissue_never_sends_without_reading_back_both_reservations(self):
+        with self.reissue_fixture() as (state, current, _), mock.patch.object(sender, "send") as send:
+            ledger = FakeLedger(state, number=18)
+            original = copy.deepcopy(ledger.record)
+            with mock.patch.object(ledger, "find", side_effect=[ledger.record, original]):
+                with self.assertRaisesRegex(RuntimeError, "pair could not be read back"):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+            send.assert_not_called()
+
+    def test_reissue_resumes_uncertain_packet_without_repeating_recorded_acceptance(self):
+        with self.reissue_fixture() as (state, current, _):
+            ledger = FakeLedger(state, number=18)
+            with mock.patch.object(sender, "send", side_effect=["accepted", sender.OneSignalUnknownResponse(),
+                                                               "accepted"]) as send:
+                with self.assertRaises(sender.OneSignalUnknownResponse):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                held = sender.parse(ledger.record["body"])
+                self.assertEqual(held["pending"], state["pending"])
+                self.assertEqual([e["result"] for e in held[sender.HELD_REISSUE]["events"]], ["accepted", None])
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger), "pending_held_for_review")
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
+                                 "held_reissue_both_provider_receipts_verified")
+                calls = [c.args[1] for c in send.call_args_list]
+                self.assertEqual(calls[1], calls[2])
+                self.assertNotEqual(calls[0]["idempotency_key"], calls[1]["idempotency_key"])
+
+    def test_reissue_retry_after_lost_ledger_ack_uses_same_key(self):
+        with self.reissue_fixture() as (state, current, _):
+            ledger = FakeLedger(state, fail_after_send=True, number=18)
+            with mock.patch.object(sender, "send", return_value="accepted") as send:
+                with self.assertRaisesRegex(RuntimeError, "lost ledger"):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
+                                 "held_reissue_both_provider_receipts_verified")
+                packets = [c.args[1] for c in send.call_args_list]
+                self.assertEqual(len(packets), 3)
+                self.assertEqual(packets[0], packets[1])
+                self.assertNotEqual(packets[1]["idempotency_key"], packets[2]["idempotency_key"])
+
+    def test_reissue_failures_do_not_unblock_later_alerts_or_restart(self):
+        for outcome in ("accepted_partial", "no_recipients"):
+            with self.subTest(outcome=outcome), self.reissue_fixture() as (state, current, _):
+                ledger = FakeLedger(state, number=18)
+                with mock.patch.object(sender, "send", return_value=outcome) as send:
+                    for run in ("456", "457"):
+                        with self.assertRaisesRegex(RuntimeError, "no-match or partial"):
+                            sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run=run)
+                    self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger),
+                                     "pending_held_for_review")
+                    self.assertEqual(send.call_count, 1)
+                held = sender.parse(ledger.record["body"])
+                self.assertEqual(held["pending"], state["pending"])
+                self.assertEqual([e["result"] for e in held[sender.HELD_REISSUE]["events"]], [outcome, None])
+                held[sender.HELD_REISSUE]["original"] = held.pop("pending")
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", FakeLedger(held, number=18)),
+                                 "pending_held_for_review")
+
+    def test_reissue_refuses_expired_or_changed_reservation_before_retry(self):
+        with self.reissue_fixture() as (state, current, _):
+            ledger = FakeLedger(state, number=18)
+            with mock.patch.object(sender, "send", side_effect=sender.OneSignalUnknownResponse()):
+                with self.assertRaises(sender.OneSignalUnknownResponse):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+            held = sender.parse(ledger.record["body"])
+            with mock.patch.object(sender, "send") as send:
+                changed_time = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).isoformat()
+                for field, value in (("created_at", "2000-01-01T00:00:00Z"),
+                                     ("created_at", changed_time), ("packet_digest", "0" * 64)):
+                    altered = copy.deepcopy(held)
+                    altered[sender.HELD_REISSUE][field] = value
+                    with self.assertRaises(RuntimeError):
+                        sender.live(current, COMMIT, APP, "fictional", FakeLedger(altered, number=18),
+                                    reissue_run="457")
+                send.assert_not_called()
+
+    def test_held_reissue_rejects_automatic_and_rerun_context(self):
         import os
         import sys
         context = {"COL_PUSH_DELIVERY_MODE": "live", "GITHUB_EVENT_NAME": "workflow_dispatch",
@@ -491,8 +563,8 @@ class CoLPushTests(unittest.TestCase):
         for key, value in [("GITHUB_EVENT_NAME", "workflow_run"), ("GITHUB_RUN_ATTEMPT", "2"),
                            ("GITHUB_ACTOR", "other-fixture-user"), ("GITHUB_REF", "refs/heads/other")]:
             with self.subTest(key=key), mock.patch.dict(os.environ, {**context, key: value}, clear=True), mock.patch.object(
-                    sys, "argv", ["col-push-delivery.py", "--action", "recover-held-378"]), mock.patch.object(sender, "urlopen") as network:
-                with self.assertRaisesRegex(ValueError, "original main workflow dispatch"):
+                    sys, "argv", ["col-push-delivery.py", "--action", "reissue-held-378"]), mock.patch.object(sender, "urlopen") as network:
+                with self.assertRaisesRegex(ValueError, "owner-authorized main workflow dispatch"):
                     sender.main()
                 network.assert_not_called()
 
