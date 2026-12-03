@@ -273,7 +273,11 @@ def payload(app_id, text, key, recipients="public", title="Stammtisch CoL pilot 
     return data
 
 
-def send(key, data, *, verify_receipt=False):
+def valid_message_id(value):
+    return isinstance(value, str) and UUID.fullmatch(value) and uuid.UUID(value).version == 4
+
+
+def create_message(key, data):
     if not key:
         raise ValueError("OneSignal REST key is not configured")
     req = Request(BASE, method="POST", data=json.dumps(data).encode(), headers={
@@ -288,26 +292,14 @@ def send(key, data, *, verify_receipt=False):
         raise OneSignalUnknownResponse()
     message_id = result.get("id")
     errors = result.get("errors")
-    if isinstance(message_id, str) and UUID.fullmatch(message_id) and uuid.UUID(message_id).version == 4:
+    if valid_message_id(message_id):
         if errors is None or errors == {} or errors == []:
-            if verify_receipt:
-                receipt_request = Request(f"{BASE}/{message_id}?app_id={data['app_id']}", headers={
-                    "Authorization": "Key " + key, "Accept": "application/json",
-                    "User-Agent": "Stammtisch-CoL-Push/1.0"})
-                with urlopen(receipt_request, timeout=25) as response:
-                    try:
-                        receipt = json.loads(response.read(1000000))
-                    except (json.JSONDecodeError, UnicodeDecodeError):
-                        raise OneSignalUnknownResponse() from None
-                if (not isinstance(receipt, dict) or receipt.get("id") != message_id
-                        or receipt.get("app_id") != data["app_id"] or receipt.get("canceled")
-                        or receipt.get("headings") != data["headings"] or receipt.get("contents") != data["contents"]):
-                    raise OneSignalUnknownResponse()
-            return "accepted"
+            return "accepted", message_id
         if isinstance(errors, dict) and all(
                 kind.startswith("invalid_") and isinstance(details, (list, dict)) and details
                 for kind, details in errors.items()):
-            return "accepted_partial"
+            return "accepted_partial", message_id
+        return "unknown", message_id
     # The known empty-audience response may omit the recipient count.
     # An explicit count must still be the integer zero.
     recipients = result.get("recipients", 0)
@@ -315,8 +307,32 @@ def send(key, data, *, verify_receipt=False):
             and type(recipients) is int and recipients == 0
             and result.keys() <= {"id", "errors", "recipients", "external_id"}
             and result.get("external_id") in (None, data.get("idempotency_key"))):
-        return "no_recipients"
+        return "no_recipients", None
     raise OneSignalUnknownResponse()
+
+
+def send(key, data):
+    outcome, _ = create_message(key, data)
+    if outcome == "unknown":
+        raise OneSignalUnknownResponse()
+    return outcome
+
+
+def verify_created_message(key, data, message_id):
+    if not valid_message_id(message_id):
+        raise OneSignalUnknownResponse()
+    request = Request(f"{BASE}/{message_id}?app_id={data['app_id']}", headers={
+        "Authorization": "Key " + key, "Accept": "application/json",
+        "User-Agent": "Stammtisch-CoL-Push/1.0"})
+    with urlopen(request, timeout=25) as response:
+        try:
+            receipt = json.loads(response.read(1000000))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            raise OneSignalUnknownResponse() from None
+    if (not isinstance(receipt, dict) or receipt.get("id") != message_id
+            or receipt.get("app_id") != data["app_id"] or receipt.get("canceled")
+            or receipt.get("headings") != data["headings"] or receipt.get("contents") != data["contents"]):
+        raise OneSignalUnknownResponse()
 
 
 def historical(commit):
@@ -344,6 +360,13 @@ def held_batch_fingerprint(pending, packets):
 def reissue_complete(record):
     return ("original" in record and len(record["events"]) == 2
             and all(event["result"] == "accepted" for event in record["events"]))
+
+
+def persist_reissue(ledger, issue, state):
+    ledger.update(issue, state)
+    readback = ledger.find()
+    if not readback or readback.get("number") != issue["number"] or parse(readback["body"]) != state:
+        raise RuntimeError("The reissue checkpoint could not be read back")
 
 
 def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, run_id):
@@ -395,23 +418,30 @@ def reissue_held_batch(current, commit, app_id, api_key, ledger, issue, state, r
     if new_batch:
         reissue["packet_digest"] = packet_digest
         state[HELD_REISSUE] = reissue
-        ledger.update(issue, state)
-        claimed = ledger.find()
-        if not claimed or claimed.get("number") != issue["number"] or parse(claimed["body"]) != state:
-            raise RuntimeError("The reserved pair could not be read back")
+        persist_reissue(ledger, issue, state)
     if reissue["packet_digest"] != packet_digest:
         raise RuntimeError("The reserved reissue packets changed")
     if any(r["result"] not in (None, "accepted") for r in reservations):
-        raise RuntimeError("Reissue is held after a provider no-match or partial result")
+        raise RuntimeError("Reissue is held after an unresolved provider result")
     for reservation, packet in zip(reservations, packets, strict=True):
         if reservation["result"] == "accepted":
             continue
-        result = send(api_key, packet, verify_receipt=True)
-        reservation["result"] = result
+        if "message_id" not in reservation:
+            outcome, message_id = create_message(api_key, packet)
+            if message_id is not None:
+                reservation.update(message_id=message_id, create_outcome=outcome, create_run=run_id)
+            if outcome != "accepted":
+                reservation.update(result=outcome, result_run=run_id)
+            # Once Create returns an ID, keep it on the reservation before View.
+            persist_reissue(ledger, issue, state)
+            if outcome != "accepted":
+                raise RuntimeError("Reissue is held after an unresolved provider result")
+        if reservation.get("create_outcome") != "accepted":
+            raise RuntimeError("The stored Create receipt requires review")
+        verify_created_message(api_key, packet, reservation["message_id"])
+        reservation["result"] = "accepted"
         reservation["result_run"] = run_id
         ledger.update(issue, state)
-        if result != "accepted":
-            raise RuntimeError("Reissue is held after a provider no-match or partial result")
 
     # Move the original receipt intact and disarm reissue in the same ledger update.
     reissue["original"] = pending

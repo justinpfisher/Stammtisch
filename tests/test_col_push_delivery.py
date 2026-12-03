@@ -461,7 +461,7 @@ class CoLPushTests(unittest.TestCase):
             self.assertEqual(stored["last_digest"], state["last_digest"])
 
     def test_reissue_refuses_mismatch_before_reserving(self):
-        with self.reissue_fixture() as (state, current, verify), mock.patch.object(sender, "send") as send:
+        with self.reissue_fixture() as (state, current, verify), mock.patch.object(sender, "create_message") as send:
             for field, change in (("title", "Changed fictional title"), ("result", None),
                                   ("idempotency_key", str(uuid.uuid4()))):
                 altered = copy.deepcopy(state)
@@ -479,19 +479,20 @@ class CoLPushTests(unittest.TestCase):
             send.assert_not_called()
 
     def test_reissue_never_sends_without_reading_back_both_reservations(self):
-        with self.reissue_fixture() as (state, current, _), mock.patch.object(sender, "send") as send:
+        with self.reissue_fixture() as (state, current, _), mock.patch.object(sender, "create_message") as send:
             ledger = FakeLedger(state, number=18)
             original = copy.deepcopy(ledger.record)
             with mock.patch.object(ledger, "find", side_effect=[ledger.record, original]):
-                with self.assertRaisesRegex(RuntimeError, "pair could not be read back"):
+                with self.assertRaisesRegex(RuntimeError, "checkpoint could not be read back"):
                     sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
             send.assert_not_called()
 
     def test_reissue_resumes_uncertain_packet_without_repeating_recorded_acceptance(self):
         with self.reissue_fixture() as (state, current, _):
             ledger = FakeLedger(state, number=18)
-            with mock.patch.object(sender, "send", side_effect=["accepted", sender.OneSignalUnknownResponse(),
-                                                               "accepted"]) as send:
+            with mock.patch.object(sender, "create_message", side_effect=[
+                    ("accepted", str(uuid.uuid4())), sender.OneSignalUnknownResponse(),
+                    ("accepted", str(uuid.uuid4()))]) as send, mock.patch.object(sender, "verify_created_message"):
                 with self.assertRaises(sender.OneSignalUnknownResponse):
                     sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
                 held = sender.parse(ledger.record["body"])
@@ -504,12 +505,50 @@ class CoLPushTests(unittest.TestCase):
                 self.assertEqual(calls[1], calls[2])
                 self.assertNotEqual(calls[0]["idempotency_key"], calls[1]["idempotency_key"])
 
+    def test_reissue_reopens_create_receipt_and_retries_view_only(self):
+        with self.reissue_fixture() as (state, current, _):
+            ledger = FakeLedger(state, number=18)
+            message_ids = [str(uuid.uuid4()), str(uuid.uuid4())]
+            receipts = {}
+            methods = []
+
+            def network(request, **_):
+                method = request.get_method()
+                methods.append(method)
+                if method == "POST":
+                    packet = json.loads(request.data)
+                    message_id = message_ids[len(receipts)]
+                    receipts[message_id] = {"id": message_id, "app_id": APP,
+                                            "headings": packet["headings"], "contents": packet["contents"]}
+                    return io.BytesIO(json.dumps({"id": message_id}).encode())
+                message_id = request.full_url.split("/")[-1].split("?", 1)[0]
+                saved = sender.parse(ledger.record["body"])[sender.HELD_REISSUE]["events"]
+                self.assertIn(message_id, [item.get("message_id") for item in saved])
+                if methods == ["POST", "GET", "POST", "GET"]:
+                    raise TimeoutError("Fictional View timeout")
+                return io.BytesIO(json.dumps(receipts[message_id]).encode())
+
+            with mock.patch.object(sender, "urlopen", side_effect=network):
+                with self.assertRaises(TimeoutError):
+                    sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                saved_state = sender.parse(ledger.record["body"])
+                self.assertEqual(saved_state["pending"], state["pending"])
+                self.assertEqual([r["result"] for r in saved_state[sender.HELD_REISSUE]["events"]],
+                                 ["accepted", None])
+                ledger = FakeLedger(saved_state, number=18)
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger), "pending_held_for_review")
+                self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
+                                 "held_reissue_both_provider_receipts_verified")
+            self.assertEqual(methods, ["POST", "GET", "POST", "GET", "GET"])
+
     def test_reissue_retry_after_lost_ledger_ack_uses_same_key(self):
         with self.reissue_fixture() as (state, current, _):
             ledger = FakeLedger(state, fail_after_send=True, number=18)
-            with mock.patch.object(sender, "send", return_value="accepted") as send:
+            with mock.patch.object(sender, "create_message", return_value=("accepted", APP)) as send, \
+                 mock.patch.object(sender, "verify_created_message") as view:
                 with self.assertRaisesRegex(RuntimeError, "lost ledger"):
                     sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
+                view.assert_not_called()
                 self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="457"),
                                  "held_reissue_both_provider_receipts_verified")
                 packets = [c.args[1] for c in send.call_args_list]
@@ -518,19 +557,22 @@ class CoLPushTests(unittest.TestCase):
                 self.assertNotEqual(packets[1]["idempotency_key"], packets[2]["idempotency_key"])
 
     def test_reissue_failures_do_not_unblock_later_alerts_or_restart(self):
-        for outcome in ("accepted_partial", "no_recipients"):
+        for outcome, message_id in (("accepted_partial", APP), ("unknown", APP), ("no_recipients", None)):
             with self.subTest(outcome=outcome), self.reissue_fixture() as (state, current, _):
                 ledger = FakeLedger(state, number=18)
-                with mock.patch.object(sender, "send", return_value=outcome) as send:
+                with mock.patch.object(sender, "create_message", return_value=(outcome, message_id)) as send, \
+                     mock.patch.object(sender, "verify_created_message") as view:
                     for run in ("456", "457"):
-                        with self.assertRaisesRegex(RuntimeError, "no-match or partial"):
+                        with self.assertRaisesRegex(RuntimeError, "unresolved provider result"):
                             sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run=run)
                     self.assertEqual(sender.live(current, COMMIT, APP, "fictional", ledger),
                                      "pending_held_for_review")
                     self.assertEqual(send.call_count, 1)
+                    view.assert_not_called()
                 held = sender.parse(ledger.record["body"])
                 self.assertEqual(held["pending"], state["pending"])
                 self.assertEqual([e["result"] for e in held[sender.HELD_REISSUE]["events"]], [outcome, None])
+                self.assertEqual(held[sender.HELD_REISSUE]["events"][0].get("message_id"), message_id)
                 held[sender.HELD_REISSUE]["original"] = held.pop("pending")
                 self.assertEqual(sender.live(current, COMMIT, APP, "fictional", FakeLedger(held, number=18)),
                                  "pending_held_for_review")
@@ -538,11 +580,11 @@ class CoLPushTests(unittest.TestCase):
     def test_reissue_refuses_expired_or_changed_reservation_before_retry(self):
         with self.reissue_fixture() as (state, current, _):
             ledger = FakeLedger(state, number=18)
-            with mock.patch.object(sender, "send", side_effect=sender.OneSignalUnknownResponse()):
+            with mock.patch.object(sender, "create_message", side_effect=sender.OneSignalUnknownResponse()):
                 with self.assertRaises(sender.OneSignalUnknownResponse):
                     sender.live(current, COMMIT, APP, "fictional", ledger, reissue_run="456")
             held = sender.parse(ledger.record["body"])
-            with mock.patch.object(sender, "send") as send:
+            with mock.patch.object(sender, "create_message") as send:
                 changed_time = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).isoformat()
                 for field, value in (("created_at", "2000-01-01T00:00:00Z"),
                                      ("created_at", changed_time), ("packet_digest", "0" * 64)):
