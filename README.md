@@ -40,4 +40,4 @@ The public repository includes operational source and historical evidence. Dated
 
 ## External Project instructions
 
-ChatGPT Project settings are maintained outside GitHub. The [current-state record](docs/current-state.md) includes the precise correction for their superseded “not live”, individual-approval and model-router paragraphs. Do not copy dated status or launch checklists into those settings again.
+ChatGPT Project settings are maintained outside GitHub. Point them to [AGENTS.md](AGENTS.md) for member authority, job ownership and release rules, and to [current state](docs/current-state.md) for dated evidence. Remove superseded launch, individual-approval and model-selection instructions when synchronising the settings.
