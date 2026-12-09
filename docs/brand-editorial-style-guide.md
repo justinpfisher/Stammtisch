@@ -326,6 +326,14 @@ No invented ingredients, recipes, dates, photographer, attendance, speaker, loca
 
 A quotation is the actual speaker's words, subject only to established permitted redaction. Do not "improve" a real quotation for style. Display the verified speaker and approved speaker portrait where permitted, and keep surrounding contextual prose brief and wry. Never fabricate member speech to fill a layout.
 
+### Club Observances
+
+Explain what the Club customarily does and how the custom works. Use a short composed account rather than a submission card, and give each custom a stable heading. The Club may bring its usual sense of ceremony to calendars, cottages and the expenditure of precisely nothing. Keep remembrance sincere. Use cadence labels only where the cadence is verified.
+
+Put Club Observances first on the shared History page. Continue with Club History as a single narrative, then retain the approved member roster. In History, mention a custom only in proportion to what it explains about the Club's development. Do not repeat its mechanics or invent an origin date. The same authenticated contribution may support both treatments, either one, or neither.
+
+The public Annals is a curated register of individual contributions. Intake and source retention do not require an Annals card. Write each eligible public treatment for its destination and respect the applicable rights, corrections and withdrawals there. Do not disguise private provenance as public attribution or reproduce a source merely because it exists.
+
 ### Club History
 
 Open with the six friends and how they came to meet regularly. Keep the scope concise and give the sentences room to establish the rhythm. A recent drink or outing belongs in the Annals unless it helps explain how a Club custom began or changed. At the foot of the History, show the six approved member portraits together as the Club roster.
