@@ -483,7 +483,8 @@ el('prepareHistoryMaintenance').onclick=()=>act(async()=>{
   boundReview=await call('annalsPrepareHistoryMaintenance',nonce,boundEdition.digest,selected.chapterId,selected.passageId,
     val('historyMaintenanceAction'),val('historyMaintenanceCopy'),val('historyMaintenanceEvidence'),current?.id||null);
   el('historyMaintenancePreview').textContent=JSON.stringify(boundReview.claims?
-    {chapter:boundReview.chapters.find(c=>c.id===selected.chapterId),privateClaims:boundReview.claims}:boundReview.chapters,null,2);
+    {chapter:boundReview.chapters.find(c=>c.id===selected.chapterId),privateClaims:boundReview.claims}:
+    boundReview.observances?{chapters:boundReview.chapters,observances:boundReview.observances}:boundReview.chapters,null,2);
   el('publishHistoryMaintenance').disabled=false;
 });
 el('publishHistoryMaintenance').onclick=()=>act(async()=>{

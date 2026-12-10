@@ -836,13 +836,13 @@ function annalsRememberHistoryContextProof_(root,edition){
 
 // Bound History maintenance is independent of an Annals intake item. In
 // particular, the approved opening includes owner recollections with no item.
-function annalsBoundMaintenanceState_(sync){
+function annalsBoundMaintenanceState_(sync,readPendingPredecessor){
   var root=annalsRoot_(),current=annalsRead_(root,'history-published-private.json');
   var ledger=annalsRead_(root,'history-bound-ledger-private.json'),pending=annalsRead_(root,'history-pending-private.json');
   if(!current||![2,3].includes(current.schemaVersion)||!ledger||ledger.schemaVersion!==1||
     !/^[a-f0-9]{64}$/.test(ledger.privateOpeningPacketSha256))
     throw new Error('Verify the current source-bound Club History first');
-  if(pending&&pending.state!=='verified_live')throw new Error('Reconcile the prior History revision before editing');
+  if(!readPendingPredecessor&&pending&&pending.state!=='verified_live')throw new Error('Reconcile the prior History revision before editing');
   if(sync){
     var live=JSON.parse(annalsHistoryReadPublic_('https://stammtischbrewery.com/data/club-history.json'));
     if(AnnalsProduction.serial(live)!==AnnalsProduction.serial(current)){
@@ -860,7 +860,7 @@ function annalsListHistoryMaintenance(nonce){
   return annalsUiCall_(nonce,function(){return annalsLocked_(function(){
     var state=annalsBoundMaintenanceState_(true);
     return {revision:state.current.revision,digest:state.digest,
-      chapters:state.current.chapters.map(function(c){return {id:c.id,heading:c.heading,passages:c.passages.map(function(p){
+      chapters:state.current.chapters.concat(state.current.observances||[]).map(function(c){return {id:c.id,heading:c.heading,passages:c.passages.map(function(p){
         return {id:p.id,text:p.text};
       })};})};
   });});
@@ -881,6 +881,23 @@ function annalsHistoryMaintenanceProjection_(current,chapterId,passageId,operati
   });
   return current.chapters.flatMap(function(c){return c!==chapter?[c]:replacement.length?[Object.assign({},c,{passages:replacement})]:[];});
 }
+function annalsHistoryMaintenanceStage_(current,sectionId,passageId,operation,copy){
+  var observance=(current.observances||[]).find(function(o){return o.id===sectionId;});
+  var section=observance||current.chapters.find(function(c){return c.id===sectionId;});
+  var passage=section&&section.passages.find(function(p){return p.id===passageId;});
+  if(!passage)throw new Error('Select an existing passage');
+  var attested=passage.sources.filter(function(s){return s.kind==='attested';});
+  if(attested.length&&operation!=='withdraw')throw new Error('Withdraw the affected source-bound passage and evaluate its corrected source');
+  var fields=annalsHistoryDestinationFields_(current);
+  if(observance){
+    fields.observances=annalsHistoryMaintenanceProjection_({chapters:fields.observances},
+      sectionId,passageId,operation,copy);
+  }
+  return {passage:passage,attestations:attested.length?attested.map(function(s){return {action:'withdraw',
+      destination:observance?'observance':'history',target:sectionId,passage:passageId,fingerprint:s.fingerprint};}):null,
+    chapters:observance?current.chapters:annalsHistoryMaintenanceProjection_(current,sectionId,passageId,operation,copy),
+    destinations:fields};
+}
 function annalsPrepareHistoryMaintenance(nonce,expectedDigest,chapterId,passageId,operation,copy,privateEvidence,sourceId){
   return annalsUiCall_(nonce,function(){return annalsLocked_(function(){
     var state=annalsBoundMaintenanceState_();
@@ -891,15 +908,17 @@ function annalsPrepareHistoryMaintenance(nonce,expectedDigest,chapterId,passageI
       if(typeof annalsHistoryNarrativeReview_!=='function')throw new Error('Composed History is unavailable');
       narrative=annalsHistoryNarrativeReview_(state,sourceId,chapterId,passageId);
     }
-    var chapters=narrative?narrative.chapters:
-      annalsHistoryMaintenanceProjection_(state.current,chapterId,passageId,operation,copy);
+    var stage=narrative?null:annalsHistoryMaintenanceStage_(state.current,chapterId,passageId,operation,copy);
+    var chapters=narrative?narrative.chapters:stage.chapters;
     var review={operation:'bound-owner-'+operation,chapterId:chapterId,passageId:passageId,
       replacement:operation==='correct'?copy.trim():null,reason:privateEvidence.trim(),
       expectedDigest:state.digest,expectedRevision:state.current.revision,chapters:chapters};
     if(narrative){review.sourceId=sourceId;review.bindingDigest=narrative.bindingDigest;}
+    else if(state.current.schemaVersion===3)review.destinations=stage.destinations;
     review.hash=annalsHash_(AnnalsProduction.serial(review));
     annalsSavePrivate_(state.root,'history-maintenance-review-private.json',review);
-    return {hash:review.hash,chapters:chapters,claims:narrative?narrative.claims:null};
+    return {hash:review.hash,chapters:chapters,claims:narrative?narrative.claims:null,
+      ...(review.destinations?{observances:review.destinations.observances}:{})};
   });});
 }
 function annalsPublishHistoryMaintenance(nonce,expectedHash,confirmed){
@@ -920,12 +939,13 @@ function annalsPublishHistoryMaintenance(nonce,expectedHash,confirmed){
         boundLedger:Object.assign({},state.ledger,{chapters:narrative.chapters})
       }),state.current.schemaVersion,narrative.chapters,state.current.schemaVersion,state.current.revision);
     }
-    var chapters=annalsHistoryMaintenanceProjection_(state.current,review.chapterId,review.passageId,
-      review.operation.replace(/^bound-owner-/,''),review.replacement);
-    if(AnnalsProduction.serial(chapters)!==AnnalsProduction.serial(review.chapters))throw new Error('History maintenance preview changed');
-    var target=state.current.chapters.find(function(c){return c.id===review.chapterId;}).passages.find(function(p){return p.id===review.passageId;});
+    var stage=annalsHistoryMaintenanceStage_(state.current,review.chapterId,review.passageId,
+      review.operation.replace(/^bound-owner-/,''),review.replacement), chapters=stage.chapters, target=stage.passage;
+    if(AnnalsProduction.serial(chapters)!==AnnalsProduction.serial(review.chapters)||
+      state.current.schemaVersion===3&&AnnalsProduction.serial(stage.destinations)!==AnnalsProduction.serial(review.destinations))
+      throw new Error('History maintenance preview changed');
     var blocked=Object.assign({},state.ledger.ownerMaintainedSourceVersions||{});
-    var boundLedger=Object.assign({},state.ledger,{chapters:chapters,ownerMaintainedSourceVersions:blocked});
+    var boundLedger=Object.assign({},state.ledger,stage.destinations,{chapters:chapters,ownerMaintainedSourceVersions:blocked});
     target.sources.forEach(function(src){if(src.kind==='annal')blocked[src.entryId+':'+src.digest]=true;});
     if(review.operation==='bound-owner-withdraw'){
       // A public Annals correction changes its digest, not the contribution withdrawn from History.
@@ -934,7 +954,7 @@ function annalsPublishHistoryMaintenance(nonce,expectedHash,confirmed){
       boundLedger.ownerWithdrawnEntries=withdrawn;
     }
     return annalsDispatchHistoryRevision_(state.root,null,Object.assign({},review,{
-      boundLedger:boundLedger
+      boundLedger:boundLedger,attestedOperations:stage.attestations
     }),state.current.schemaVersion,chapters,state.current.schemaVersion,state.current.revision);
   });});
 }
@@ -962,6 +982,7 @@ function annalsDispatchHistoryRevision_(folder,id,review,schemaVersion,chapters,
     var proof={mode:destinations?'source-grounded-history-destinations-v1':'source-grounded-history-revision-v1',
       previousDigest:annalsHash_(AnnalsProduction.serial(current)),
       contentSha256:annalsHash_(AnnalsProduction.serial(document)),issuedAt:document.updatedAt};
+    if(destinations&&review.attestedOperations)proof.attestations=review.attestedOperations;
     proof.signature=annalsHex_(Utilities.computeHmacSha256Signature(AnnalsProduction.serial({document:document,approval:proof}),key,Utilities.Charset.UTF_8));
     if(AnnalsProduction.serial({document:document,approval:proof}).length>45000)throw new Error('History update exceeds bounded publication size');
     if(review.boundLedger)review=Object.assign({},review,{

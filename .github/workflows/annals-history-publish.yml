@@ -25,11 +25,11 @@ jobs:
           ANNALS_HISTORY_SIGNING_KEY: ${{ secrets.ANNALS_HISTORY_SIGNING_KEY }}
           ANNALS_PUBLISH_SIGNING_KEY: ${{ secrets.ANNALS_PUBLISH_SIGNING_KEY }}
         run: node scripts/annals/HistoryPublisher.mjs
-      - name: Commit public narrative only
+      - name: Commit public narrative and shared navigation
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- data/club-history.json history.html annals.html
+          git add -- data/club-history.json history.html annals.html index.html location.html celebration.html photos.html col-revisions.html col-rules-version.html
           git diff --cached --quiet && exit 1
           git commit -m "Publish source-grounded Club History revision"
           git push origin HEAD:main

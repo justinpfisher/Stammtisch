@@ -47,6 +47,24 @@ function copy(value,limit,names,spans){
   return value;
 }
 
+// Only this explicit, lossless voice change is automatic. Free paraphrase
+// remains a proposal for the existing exception review.
+function automaticSentence(span,isSensitive){
+  const verbs={met:'met',gathered:'gathered',assembled:'assembled',went:'went',held:'held',
+    celebrated:'celebrated',exchanged:'exchanged',served:'served',shared:'shared',
+    continued:'continued',chose:'chose',visited:'visited',used:'used',could:'could',
+    would:'would',had:'had',were:'was',meet:'meets',gather:'gathers',assemble:'assembles',
+    exchange:'exchanges',celebrate:'celebrates',hold:'holds',serve:'serves',share:'shares',
+    use:'uses',have:'has'};
+  const sentence=/^We ([a-z]+) (.{12,360}\.)$/.exec(span);
+  if(!sentence||!Object.hasOwn(verbs,sentence[1])||
+    /[.!?][ \t]+|[;:"“”]|\b(?:first|last|only|never|always)\b/i.test(sentence[2]))return null;
+  const answer='In one account, the company '+verbs[sentence[1]]+' '+sentence[2];
+  try{
+    return !isSensitive(answer)?copy(answer,450,MEMBER_ALIASES.map(words),[]):null;
+  }catch{return null;}
+}
+
 function generationContext(edition,historyDigest,isSensitive,maxLength){
   const names=MEMBER_ALIASES.map(words), chapterDigests={}, chapterContinuity=[];
   function safe(value,limit){
@@ -223,7 +241,7 @@ function rebindPhotoOnlyCorrection(passage,entry,receipt,digest){
   return {...passage,sources:[{...source,digest:receipt.contentSha256}]};
 }
 
-return Object.freeze({MEMBER_ALIASES,generationContext,bindGeneration,
+return Object.freeze({MEMBER_ALIASES,generationContext,bindGeneration,automaticSentence,
   narrativeReviewDigest,stageHistoryNarrative,rebindPhotoOnlyCorrection});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistoryNarrative;

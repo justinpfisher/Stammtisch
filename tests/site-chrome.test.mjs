@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import display from '../scripts/annals/PublicDisplay.js';
 import { buildPublishedAnnals } from '../scripts/annals/ApprovedRenderer.mjs';
-import { emptyHistory, renderHistory } from '../scripts/annals/HistoryPublisher.mjs';
+import { emptyHistory, renderHistory, renderObservancesNavigation } from '../scripts/annals/HistoryPublisher.mjs';
 import { renderRegister } from '../scripts/annals/RulesPublisher.mjs';
 
 const read = name => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
@@ -26,10 +26,11 @@ const destinations = [
   'location.html',
 ];
 test('every public page uses identical accessible navigation and branded chrome', () => {
+  const combined=JSON.parse(read('data/club-history.json')).schemaVersion===3;
   for (const [path,section] of Object.entries(pages)) {
     const html=read(path);
-    assert.ok(html.includes(display.siteHeader(section)),path+' header drift');
-    assert.ok(html.includes(display.siteFooter(section)),path+' footer drift');
+    assert.ok(html.includes(display.siteHeader(section,combined)),path+' header drift');
+    assert.ok(html.includes(display.siteFooter(section,combined)),path+' footer drift');
     assert.equal((html.match(/class="site-header"/g)||[]).length,1,path+' duplicate header');
     assert.equal((html.match(/aria-label="Main navigation"/g)||[]).length,1,path+' main navigation');
     assert.equal((html.match(/aria-label="Mobile navigation"/g)||[]).length,1,path+' accessible mobile navigation');
@@ -37,6 +38,17 @@ test('every public page uses identical accessible navigation and branded chrome'
     assert.ok(html.includes('<summary>Menu <span aria-hidden="true">+</span></summary>'),path+' no-JS menu');
     for (const href of destinations) assert.ok(html.includes('href="'+href+'"'),path+' missing '+href);
     assert.match(html,/<a class="wordmark" href="index\.html"/,path+' crest wordmark');
+  }
+});
+test('the first signed combined edition changes only the shared links on static pages', () => {
+  for(const [path,section] of Object.entries(pages).filter(([file])=>!['history.html','annals.html'].includes(file))){
+    const before=read(path).replace(display.siteHeader(section,true),display.siteHeader(section,false))
+      .replace(display.siteFooter(section,true),display.siteFooter(section,false));
+    const after=renderObservancesNavigation(path,before);
+    assert.equal(after.replace(display.siteHeader(section,true),display.siteHeader(section,false))
+      .replace(display.siteFooter(section,true),display.siteFooter(section,false)),before);
+    assert.equal([...after.matchAll(/href="history\.html">Club Observances<\/a>/g)].length,3);
+    assert.throws(()=>renderObservancesNavigation(path,after),/Unexpected shared navigation/);
   }
 });
 test('each template used in automatic publication regenerates the same navigation', () => {
@@ -49,6 +61,13 @@ test('each template used in automatic publication regenerates the same navigatio
     assert.ok(markup.includes(display.siteHeader(section)),page+' publisher header');
     assert.ok(markup.includes(display.siteFooter(section)),page+' publisher footer');
   }
+  const document=JSON.parse(read('data/col-rules-register.json'));
+  const celebration=read('celebration.html');
+  const oldCelebration=celebration.replace(display.siteHeader('col',true),display.siteHeader('col',false))
+    .replace(display.siteFooter('col',true),display.siteFooter('col',false));
+  const newCelebration=renderObservancesNavigation('celebration.html',oldCelebration);
+  assert.equal(renderRegister(document,newCelebration),
+    renderObservancesNavigation('col-revisions.html',renderRegister(document,oldCelebration)));
 });
 test('monthly gathering is the homepage centre; Assembly remains separate', () => {
   const html=read('index.html');

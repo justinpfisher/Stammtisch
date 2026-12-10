@@ -17,8 +17,9 @@ const canonical = value => Array.isArray(value) ? value.map(canonical) : value &
 const sign = value => createHmac('sha256',secret).update(JSON.stringify(canonical(value))).digest('hex');
 const firstEdition = () => ({...current,...History.openingObservances(current,historyDigest),
   schemaVersion:3,revision:4,updatedAt:time.toISOString(),christischAnnalsRetired:false});
-function eventFor(prior,document,mode=HISTORY_DESTINATIONS_MODE) {
-  const approval = {mode,previousDigest:historyDigest(prior),contentSha256:historyDigest(document),issuedAt:document.updatedAt};
+function eventFor(prior,document,mode=HISTORY_DESTINATIONS_MODE,attestations) {
+  const approval = {mode,previousDigest:historyDigest(prior),contentSha256:historyDigest(document),issuedAt:document.updatedAt,
+    ...(attestations?{attestations}:{})};
   return {action:'annals-history-revision',client_payload:{document,approval:{...approval,signature:sign({document,approval})}}};
 }
 function apply(prior,event) {
@@ -166,4 +167,23 @@ test('signed Annals withdrawal removes only the treatment passages that lost sup
   assert.doesNotMatch(renderHistory(next),new RegExp(november));
   assert.equal(subtractStaleHistory(next,[{id:december}],[{entryId:december,
     contentSha256:History.christischArchive[december]}],time),next);
+});
+
+test('the hosted signer rejects missing, substituted and unrelated source-only scopes',()=>{
+  const prior={...firstEdition(),revision:5,christischAnnalsRetired:true};
+  const next=structuredClone(prior);
+  next.revision++;
+  const fingerprint='b'.repeat(64), scope={action:'integrate',destination:'history',target:'traditions',
+    passage:'source-fictional',fingerprint};
+  next.chapters.find(c=>c.id==='traditions').passages.push({
+    id:scope.passage,text:'In one account, the company assembled before supper.',sources:[{kind:'attested',fingerprint}]
+  });
+  const release=(edition,scopes)=>apply(prior,eventFor(prior,edition,HISTORY_DESTINATIONS_MODE,scopes));
+  assert.equal(release(next,[scope]),next);
+  assert.throws(()=>release(next),/Mismatched source attestation scope/);
+  assert.throws(()=>release(next,[{...scope,target:'origins'}]),/Mismatched source attestation scope/);
+  assert.throws(()=>release(next,[scope,scope]),/Mismatched source attestation scope/);
+  const unrelated=structuredClone(next);
+  unrelated.chapters[0].passages[0].text+=' A different claim.';
+  assert.throws(()=>release(unrelated,[scope]),/change unrelated content/);
 });

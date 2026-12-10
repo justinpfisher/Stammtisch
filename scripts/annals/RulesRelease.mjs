@@ -71,13 +71,13 @@ export function coordinate({register,versions,markdown,html,bundle,secret,enable
     if(previous.changes.every(c=>publicRevision.changes.some(n=>n.provision===c.provision)))nextRegister.events.push({id:publicRevision.id+'-supersedes',revisionId:previous.id,at:approval.issuedAt,state:'superseded',reason:'A linked correction or reversal replaced the affected provisions.',relatedRevision:publicRevision.id});
   }
   validateRegister(nextRegister);
-  if(result.revision.state==='scheduled')return {register:nextRegister,versions:nextVersions,markdown,html,registerHtml:renderRegister(nextRegister)};
+  if(result.revision.state==='scheduled')return {register:nextRegister,versions:nextVersions,markdown,html,registerHtml:renderRegister(nextRegister,html)};
   let nextMarkdown=markdown.replace(/\r\n/g,'\n');
   for(const change of bundle.revision.changes){if(nextMarkdown.split(change.before).length!==2)throw Error('Exact official provision not unique');nextMarkdown=nextMarkdown.replace(change.before,change.after);}
   const start=html.indexOf('<details class="rule-topic">'),end=html.indexOf('      <p class="rules-reference">',start);
   if(start<0||end<start)throw Error('Official website narrative boundary changed');
   const nextHtml=html.slice(0,start)+topics(result.version.provisions)+'\n'+html.slice(end);
-  return {register:nextRegister,versions:nextVersions,markdown:nextMarkdown,html:nextHtml,registerHtml:renderRegister(nextRegister)};
+  return {register:nextRegister,versions:nextVersions,markdown:nextMarkdown,html:nextHtml,registerHtml:renderRegister(nextRegister,html)};
 }
 /** Temporary fail-closed runtime boundary.
  * Engineering attestations and a successful GitHub commit do not establish
@@ -142,7 +142,7 @@ async function main(){
     if(Object.keys(event.client_payload||{}).sort().join(',')!=='approval,record')throw Error('Bounded status payload required');
     const current=JSON.parse(await readFile('data/col-rules-register.json','utf8'));
     const next=applyRuleStatus({current,...event.client_payload,secret:process.env.ANNALS_PUBLISH_SIGNING_KEY,enabled:true});
-    await writeFile('data/col-rules-register.json',JSON.stringify(next,null,2)+'\n');await writeFile('col-revisions.html',renderRegister(next)+'\n');return;
+    await writeFile('data/col-rules-register.json',JSON.stringify(next,null,2)+'\n');await writeFile('col-revisions.html',renderRegister(next,await readFile('celebration.html','utf8'))+'\n');return;
   }
   if(event.action!=='annals-col-rule-release'||Object.keys(event.client_payload||{}).join(',')!=='bundle')throw Error('Not a constrained rule release');
   const register=JSON.parse(await readFile('data/col-rules-register.json','utf8')),versions=JSON.parse(await readFile('data/col-rules-versions.json','utf8'));
