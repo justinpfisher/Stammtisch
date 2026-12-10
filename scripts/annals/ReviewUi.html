@@ -517,7 +517,8 @@ el('previewHistoryEditorial').onclick=()=>act(async()=>{
   el('publishHistoryEditorial').disabled=true;
   el('confirmHistoryEditorial').checked=false;
   editorialPreview=await call('annalsPreviewHistoryEditorial',nonce);
-  el('historyEditorialPreview').textContent=JSON.stringify(editorialPreview.chapters,null,2);
+  el('historyEditorialPreview').textContent=JSON.stringify(editorialPreview.observances ?
+    {chapters:editorialPreview.chapters,observances:editorialPreview.observances} : editorialPreview.chapters,null,2);
   el('publishHistoryEditorial').disabled=false;
 });
 el('publishHistoryEditorial').onclick=()=>act(async()=>{

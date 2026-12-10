@@ -59,9 +59,9 @@ test('home shows the monthly 8 p.m. start and distinct date-only calendar remind
   assert.match(html, /Third Friday of every month/);
   assert.match(html, /often held at headquarters/i);
   assert.match(html, /date-only/i);
-  assert.match(html, /8 p\.m\. Toronto time/);
+  assert.match(html, /8 p\.m\. ET/);
   assert.doesNotMatch(html, /third Friday begins/);
-  assert.match(html, /data-assembly-start datetime="2027-02-05T09:00:00-05:00"/);
+  assert.match(html, /data-assembly-date data-assembly-with-time/);
 });
 
 

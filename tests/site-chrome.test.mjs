@@ -75,10 +75,10 @@ test('monthly gathering is the homepage centre; Assembly remains separate', () =
   const club=html.indexOf('id="the-club"');
   const assembly=html.indexOf('class="assembly-notice"');
   assert.ok(monthly>0 && club>monthly && assembly>club,'The monthly hero must precede club principles and Assembly');
-  assert.match(html,/<h1 id="monthly-gathering-title">The next <em>Stammtisch\.<\/em><\/h1>/);
+  assert.match(html,/<h1 id="monthly-gathering-title"><span data-monthly-title>The next <em>Stammtisch\.<\/em><\/span><span data-christisch-title hidden>/);
   assert.match(html,/data-monthly-gathering/);
   assert.match(html,/data-monthly-date/);
-  assert.match(html,/8 p\.m\. Toronto time/);
+  assert.match(html,/8 p\.m\. ET/);
   assert.match(html,/date-only/i);
   assert.doesNotMatch(html,/RSVP|private (?:address|contact)/i);
   assert.match(read('celebration.html'),/href="index\.html#monthly-stammtisch">next Stammtisch<\/a>/);

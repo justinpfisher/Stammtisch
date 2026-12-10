@@ -65,6 +65,32 @@ function automaticSentence(span,isSensitive){
   }catch{return null;}
 }
 
+// The stable homepage lines below are public copy. History and Observance
+// excerpts come only from the current proved edition. Neither is source evidence.
+function editorialContinuity(edition,isSensitive){
+  var excerpts=[
+    'The proceedings are treated with a gravity entirely disproportionate to the business at hand.',
+    'Its membership numbers six. Its appetite for ceremony has proved less amenable to restraint.',
+    'The calendar is observed, the company is welcomed, and the evening is permitted to take its course.',
+    'This relieved six calendars of the obligation to enter into fresh negotiations on every occasion.'
+  ];
+  var seen=new Set(excerpts);
+  for(var sections of [edition.observances||[],edition.chapters]){
+    for(var section of sections){
+      for(var passage of section.passages.slice(-2)){
+        if(passage.sources.some(function(source){return source.kind==='attested';}))continue;
+        for(var phraseText of sentences(passage.text)){
+          if(phraseText.length<44||phraseText.length>210||isSensitive(phraseText)||seen.has(phraseText))continue;
+          if(JSON.stringify(excerpts.concat(phraseText)).length>1400)break;
+          seen.add(phraseText);
+          excerpts.push(phraseText);
+        }
+      }
+    }
+  }
+  return JSON.stringify(excerpts);
+}
+
 function generationContext(edition,historyDigest,isSensitive,maxLength){
   const names=MEMBER_ALIASES.map(words), chapterDigests={}, chapterContinuity=[];
   function safe(value,limit){
@@ -241,7 +267,7 @@ function rebindPhotoOnlyCorrection(passage,entry,receipt,digest){
   return {...passage,sources:[{...source,digest:receipt.contentSha256}]};
 }
 
-return Object.freeze({MEMBER_ALIASES,generationContext,bindGeneration,automaticSentence,
+return Object.freeze({MEMBER_ALIASES,generationContext,editorialContinuity,bindGeneration,automaticSentence,
   narrativeReviewDigest,stageHistoryNarrative,rebindPhotoOnlyCorrection});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistoryNarrative;

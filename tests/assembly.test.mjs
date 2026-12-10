@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { countdownParts } from '../assembly.mjs';
+import { assemblyCalendar, assemblyOccurrence } from '../observance-schedule.mjs';
 
 const start = Date.parse('2027-02-05T09:00:00-05:00');
 
@@ -20,12 +21,15 @@ test('last partial minute stays pending, then switches at the start', () => {
 test('both pages and calendar agree on the confirmed start', () => {
   for (const file of ['index.html', 'location.html']) {
     const html = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-    const datetime = html.match(/data-assembly-start datetime="([^"]+)"/)[1];
-    assert.equal(Date.parse(datetime), start);
+    assert.match(html, /data-assembly-date/);
+    assert.ok(html.includes(assemblyCalendar));
+    assert.doesNotMatch(html,/2027-02-05|Friday, February 5/);
     assert.ok(!html.includes('2026'));
     assert.ok(!html.includes('mightly'));
   }
-  const calendar = readFileSync(new URL('../assembly-2027.ics', import.meta.url), 'utf8');
+  const calendar = readFileSync(new URL('../'+assemblyCalendar, import.meta.url), 'utf8');
+  assert.equal(assemblyOccurrence(calendar).start,start);
+  assert.equal(assemblyOccurrence(calendar).timeLabel,'9 a.m. ET');
   assert.ok(calendar.includes('DTSTART:20270205T140000Z\r\n'));
   assert.ok(!calendar.includes('DTEND'));
   assert.ok(calendar.includes('END:VCALENDAR\r\n'));

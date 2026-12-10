@@ -86,3 +86,15 @@ The two originally unmatched alerts were sent once under the approved recovery. 
 - OneSignal, Sending messages: https://documentation.onesignal.com/reference/create-message
 - OneSignal, Node SDK idempotency details (30-day duplicate window): https://github.com/OneSignal/onesignal-node-api
 
+
+## Club Observance reminders
+
+The existing OneSignal app carries two independently scoped uses. Celebration of Life remains an anonymous public opt-in. Club Observance reminders require the private, verified, separate choices of all six members and target only their opted-in web subscriptions. A declined choice needs no device. A CoL subscription or browser notification permission alone is insufficient.
+
+Use the existing app and registered site origin. Keep the six choices and exact web subscription associations in the protected CLUB_OBSERVANCE_AUDIENCE Actions secret for the reminder workflow. Its records contain member, decision (opted-in or declined), verifiedAt and webSubscriptions, under the exact appId. Record only authenticated choices and owner-verified matching subscriptions. Update the protected record promptly for consent withdrawals or device changes. Target only the verified devices. Keep associations out of Git, issues, workflow output and this document. CLUB_OBSERVANCE_REMINDERS=enabled turns on this workflow after verification. It uses the existing app key.
+
+The two ordinary reminders use 9 a.m. Eastern on the calendar date one month and fourteen days before the occurrence. An execution delayed within that local date is eligible. Later executions skip the expired slot. The upcoming February 5, 2027 Assembly has January 5 and 22 reminders. The Assembly calendar UID identifies that edition even when its date moves. Preserve its UID for a reschedule.
+
+Use the protected workflow’s catch_up_christisch_2026 input once only while Christisch 2026 is upcoming and the exact audience is qualified. The two expired ordinary dates are ineligible. Each reminder reserves and reads back its own stable OneSignal key in the separate receipts issue before a provider call. A reserved or ambiguous outcome is never automatically retried. Reconcile its actual provider status in the same app before taking any action. Provider acceptance records creation and device receipt requires separate evidence.
+
+Reused provider documentation: [OneSignal sends and exact subscription targeting](https://documentation.onesignal.com/reference/create-message).

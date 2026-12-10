@@ -275,6 +275,11 @@ test('routed one-shot assessment preserves ordinary recipe and Assembly publicat
     assert.equal(request.model,f.cx.AnnalsProduction.MODEL);
     assert.equal(request.max_output_tokens,4000);
     assert.ok(request.text.format.schema.required.includes('destinationPlan'));
+    assert.equal(request.input.length,3);
+    const comparison=JSON.parse(request.input[1].content[0].text);
+    assert.ok(comparison.some(line=>line.includes('six calendars')));
+    assert.ok(request.instructions.includes('including paraphrases'));
+    assert.ok(request.instructions.includes('Necessary factual repetition is allowed'));
     assert.equal(JSON.parse(f.props.ANNALS_BUDGET_LEDGER).reservedCents,10);
   }
 });

@@ -8,7 +8,7 @@
   <meta name="description" content="The Stammtisch Social Club. A tradition of gathering, an admirable degree of ceremony, and the Annual Gentlemen's Assembly in Huntsville.">
   <link rel="canonical" href="https://stammtischbrewery.com/">
   <meta property="og:title" content="The Stammtisch Social Club">
-  <meta property="og:description" content="A tradition of gathering. The Annual Gentlemen's Assembly convenes February 5, 2027, in Huntsville.">
+  <meta property="og:description" content="A tradition of gathering. The Annual Gentlemen's Assembly convenes in Huntsville.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://stammtischbrewery.com/">
   <meta property="og:image" content="https://stammtischbrewery.com/stammtisch-crest.png">
@@ -18,8 +18,8 @@
   <meta name="apple-mobile-web-app-title" content="Stammtisch">
   <link rel="manifest" href="/site-manifest.json?v=crest2">
   <link rel="stylesheet" href="styles.css">
-  <script type="module" src="assembly.mjs"></script>
-  <script type="module" src="monthly.mjs?v=8pm-v1"></script>
+  <script type="module" src="assembly.mjs?v=calendar-v1"></script>
+  <script type="module" src="monthly.mjs?v=christisch-v1"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -28,23 +28,33 @@
     <section class="hero monthly-hero shell" id="monthly-stammtisch" aria-labelledby="monthly-gathering-title" data-monthly-gathering>
       <div class="hero-copy">
         <p class="eyebrow"><span class="little-rule" aria-hidden="true"></span> The art of showing up · Third Friday of every month</p>
-        <h1 id="monthly-gathering-title">The next <em>Stammtisch.</em></h1>
+        <h1 id="monthly-gathering-title"><span data-monthly-title>The next <em>Stammtisch.</em></span><span data-christisch-title hidden>The Monthly <em>Stammtisch</em></span></h1>
         <p class="hero-description">The proceedings are treated with a gravity entirely disproportionate to the business at hand.</p>
-        <div class="monthly-feature">
+        <div class="monthly-feature" data-monthly-feature>
           <p class="eyebrow">The appointed evening</p>
-          <p class="monthly-feature-date"><time data-monthly-date>Third Friday of every month</time><strong>8 p.m. Toronto time</strong></p>
+          <p class="monthly-festive-label" data-christisch-label hidden>Featuring Christisch</p>
+          <p class="monthly-feature-date"><time data-monthly-date>Third Friday of every month</time><strong>8 p.m. ET</strong></p>
           <p class="monthly-feature-venue">Often held at headquarters; the location is confirmed privately within the group.</p>
-          <div class="monthly-countdown" role="group" aria-label="Time until the next Stammtisch at 8 p.m. Toronto time">
+          <div class="monthly-countdown" role="group" aria-label="Time until the next Stammtisch at 8 p.m. ET">
             <div class="monthly-digits" aria-hidden="true">
               <div><strong data-monthly-days>—</strong><small>Days</small></div>
               <div><strong data-monthly-hours>—</strong><small>Hours</small></div>
               <div><strong data-monthly-minutes>—</strong><small>Minutes</small></div>
             </div>
-            <p class="monthly-countdown-note">Until we convene · 8 p.m. Toronto time</p>
-            <p class="sr-only" data-monthly-caption>Until the next Stammtisch at 8 p.m. Toronto time</p>
+            <p class="monthly-countdown-note">Until we convene · 8 p.m. ET</p>
+            <p class="sr-only" data-monthly-caption>Until the next Stammtisch at 8 p.m. ET</p>
+          </div>
+          <div class="monthly-seasonal" data-christisch-upcoming hidden>
+            <p><a href="history.html#christisch">Christisch</a> follows on <time></time> · 8 p.m. ET.</p>
+          </div>
+          <div class="monthly-seasonal" data-christisch-particulars hidden>
+            <h2>The customary exchange of possessions</h2>
+            <p>Each gentleman shall arrive with a wrapped article from his own possessions.</p>
+            <p><em>Permitted expenditure: $0.00.</em></p>
+            <a class="text-link" href="history.html#christisch">View the particulars of Christisch <span aria-hidden="true">→</span></a>
           </div>
           <a class="text-link monthly-calendar-link" href="stammtisch-monthly.ics" download="stammtisch-monthly.ics">Add the recurring dates to calendar <span aria-hidden="true">↓</span></a>
-          <p class="monthly-calendar-note">Date-only calendar reminder; the gathering begins at 8 p.m. Toronto time. Venue arranged privately.</p>
+          <p class="monthly-calendar-note">Date-only calendar reminder; the gathering begins at 8 p.m. ET. Venue arranged privately.</p>
         </div>
       </div>
       <div class="crest-display">
@@ -73,11 +83,11 @@
     <section class="assembly-notice" aria-labelledby="next-assembly-title">
       <div class="shell notice-inner">
         <div class="notice-event">
-          <div class="date-seal" aria-hidden="true"><span>February</span><strong>05</strong><span>2027</span></div>
+          <div class="date-seal" data-assembly-seal aria-hidden="true" hidden><span></span><strong></strong><span></span></div>
           <div class="notice-copy">
             <p class="eyebrow">The annual gathering</p>
             <h2 id="next-assembly-title">The Annual Gentlemen’s Assembly</h2>
-            <p><time data-assembly-start datetime="2027-02-05T09:00:00-05:00">Friday, February 5, 2027 · 9 a.m. Eastern</time><br>Huntsville, Ontario</p>
+            <p><span data-assembly-date data-assembly-with-time><a href="assembly-2027.ics">View the Assembly calendar</a></span><br>Huntsville, Ontario</p>
             <a class="text-link light" href="location.html">View the particulars <span aria-hidden="true">→</span></a>
           </div>
         </div>
@@ -88,7 +98,7 @@
             <div><span data-unit="hours">—</span><small>Hours</small></div>
             <div><span data-unit="minutes">—</span><small>Minutes</small></div>
           </div>
-          <p class="countdown-status" data-countdown-status>February 5, 2027</p>
+          <p class="countdown-status" data-countdown-status>See the Assembly calendar</p>
         </div>
       </div>
     </section>

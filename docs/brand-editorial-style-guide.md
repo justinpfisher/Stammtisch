@@ -16,7 +16,7 @@ Six longtime friends take the ordinary act of gathering and present it with the 
 
 The Club is an informal social club, **not** a commercial brewery, public association with asserted legal status, drinking contest, or an institution with invented powers and obligations. Beer and cocktails belong to its social and creative history, but do not define every member.
 
-The monthly Stammtisch — the third Friday, **8 p.m. Toronto time**, location arranged privately — is the primary public-facing tradition. The off-site Annual Gentlemen's Assembly is separate. The Annals preserve real submissions. The evolving Club History is its own evidence-grounded narrative. Celebration of Life has independent adopted rules and a respectful commemorative purpose.
+The monthly Stammtisch — the third Friday, **8 p.m. ET**, location arranged privately — is the primary public-facing tradition. The off-site Annual Gentlemen's Assembly is separate. The Annals preserve real submissions. The evolving Club History is its own evidence-grounded narrative. Celebration of Life has independent adopted rules and a respectful commemorative purpose.
 
 ### Established principles
 
@@ -27,6 +27,12 @@ The monthly Stammtisch — the third Friday, **8 p.m. Toronto time**, location a
 **III. Ceremony** — Give the occasion its due.
 
 Treat these as values and editorial themes, not a mandate to create further governance, responsibilities or recurring rituals.
+
+### Humour across the site
+
+Read the relevant published page and nearby Club copy before adding a joke. Compare the comic premise and payoff, not just shared words. A calendar being relieved of responsibility and six diaries escaping fresh negotiation tell the same joke. Keep the stronger historical line and repeat the actual gathering schedule where readers need it. Keep authentic member quotations and recipes intact. Give a joke space to work rather than adding one to every passage.
+
+Use **8 p.m. ET** in practical gathering information. Longer editorial prose can use Eastern Time where it fits the cadence. The Toronto time-zone identifier remains the daylight-saving-aware calculation and has no bearing on the verbatim Celebration of Life rules.
 
 ## 2. Brand character
 

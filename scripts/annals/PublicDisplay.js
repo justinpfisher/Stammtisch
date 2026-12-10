@@ -211,17 +211,29 @@ const OBSERVANCE_LINKS = Object.freeze({
   'celebration-of-life-observance': ['celebration.html', 'Celebration of Life']
 });
 
+const OBSERVANCE_ILLUSTRATIONS = Object.freeze({
+  'monthly-observance': '<path d="M9 14h30v25H9zM14 8v12m20-12v12M9 23h30M17 31h5m4 0h5m-14 5h5"/>',
+  'assembly-observance': '<path d="m5 25 19-15 19 15M11 23v17h26V23M20 40V29h8v11M34 13V8h5v9M5 40h38"/>',
+  'celebration-of-life-observance': '<path d="M23 9c1 9-8 10-7 17 0 4 3 7 7 7 5 0 9-4 8-9-1-5-5-6-8-15zM16 36h16m-14 0-3 6h18l-3-6M10 18l-4-4m32 4 4-4M24 4v2"/>',
+  christisch: '<path d="M8 19h32v8H8zM11 27v14h26V27M24 19v22m0-22c-9 0-14-4-10-8 4-4 8 1 10 8zm0 0c9 0 14-4 10-8-4-4-8 1-10 8z"/>'
+});
+const OBSERVANCE_FLOURISH = '<path d="M24 7v34M7 24h34m-29-12 24 24m0-24L12 36"/>';
+function observanceIllustration(id) {
+  const lines = Object.hasOwn(OBSERVANCE_ILLUSTRATIONS, id) ? OBSERVANCE_ILLUSTRATIONS[id] : OBSERVANCE_FLOURISH;
+  return '<svg class="observance-illustration" viewBox="0 0 48 48" aria-hidden="true" focusable="false">'+lines+'</svg>';
+}
+
 function observancesPage(observances) {
   return '<header class="observances-masthead"><h1>Club Observances</h1>'+
     '<p>Certain practices to which the Club has, over time, become accustomed.</p>'+
-    '<a class="observance-link" href="#club-history">Jump to Club History</a></header>'+
+    '<a class="observance-link" href="#club-history">Jump to Club History</a></header><div class="observances-grid">'+
     observances.map(observance => {
       const link = Object.hasOwn(OBSERVANCE_LINKS, observance.id) ? OBSERVANCE_LINKS[observance.id] : null;
-      return '<section class="club-observance" id="'+escapeHtml(observance.id)+'"><h2>'+escapeHtml(observance.heading)+'</h2>'+
-        '<p class="observance-cadence">'+escapeHtml(observance.cadence)+'</p>'+
+      return '<section class="club-observance" id="'+escapeHtml(observance.id)+'">'+observanceIllustration(observance.id)+'<h2>'+escapeHtml(observance.heading)+'</h2>'+
+        '<p class="observance-cadence">'+escapeHtml(observance.cadence)+'</p><p class="observance-next" hidden>Next gathering: <time></time></p>'+
         observance.passages.map(passage => '<p>'+editorialHtml(passage.text)+'</p>').join('')+
         (link ? '<a class="observance-link" href="'+link[0]+'">'+link[1]+'</a>' : '')+'</section>';
-    }).join('');
+    }).join('')+'</div>';
 }
 
 function historyPage(document) {
@@ -233,7 +245,7 @@ function historyPage(document) {
     : compact
     ? '<header class="history-masthead"><h1>Club History</h1></header>'+continuousHistory(document.chapters)+historyNotes(document)+historyMembers()
     : `<a class="history-back" href="annals.html">← The Annals</a><header class="history-masthead"><p class="eyebrow">The living record</p><h1>Club History</h1><p class="history-lead">A record assembled from what the Club can substantiate. Its past is considered important enough to preserve, but not to improve by invention.</p>${document.updatedAt?'<p class="history-meta">'+escapeHtml(displayDate('Submitted '+document.updatedAt.slice(0,7)).replace('Submitted','Updated'))+'</p>':''}<p class="history-meta history-revisions">Revision ${document.revision} · <a href="https://github.com/justinpfisher/Stammtisch/commits/main/history.html">Public revision history ↗</a></p></header>${historyChapters(document)}${historyCompany(document)}${historyContributorRow(document)}<footer>${escapeHtml(EDITORIAL_NOTICE)}<p><a href="mailto:annals@stammtischbrewery.com">Members: contribute a recollection or correction</a></p></footer>`;
-  return `<!doctype html><html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#193d32"><title>${combined ? 'Club Observances' : 'Club History'} | Stammtisch Social Club</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="history.css"></head><body><a class="skip-link" href="#main">Skip to content</a>${siteHeader('history',combined)}<main id="main" class="shell history-reading${compact || combined ? ' history-compact' : ''}" data-history-revision="${document.revision}">${body}</main>${siteFooter('history',combined)}</body></html>`;
+  return `<!doctype html><html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#193d32"><title>${combined ? 'Club Observances' : 'Club History'} | Stammtisch Social Club</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="history.css"><script type="module" src="observance-schedule.mjs"></script></head><body><a class="skip-link" href="#main">Skip to content</a>${siteHeader('history',combined)}<main id="main" class="shell history-reading${compact || combined ? ' history-compact' : ''}" data-history-revision="${document.revision}">${body}</main>${siteFooter('history',combined)}</body></html>`;
 }
 return Object.freeze({displayDate:displayDate,editorialHtml:editorialHtml,recipeIntroduction:recipeIntroduction,
   EDITORIAL_NOTICE:EDITORIAL_NOTICE,historyPage:historyPage,

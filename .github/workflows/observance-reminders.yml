@@ -1,0 +1,39 @@
+name: Club Observance reminders
+on:
+  schedule:
+    - cron: '0 13,14 * * *'
+  workflow_dispatch:
+    inputs:
+      catch_up_christisch_2026:
+        description: Issue the one approved Christisch 2026 catch-up within its live window
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: stammtisch-club-observance-reminders
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    if: github.ref == 'refs/heads/main' && vars.CLUB_OBSERVANCE_REMINDERS == 'enabled'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COL_PUSH_ONESIGNAL_API_KEY: ${{ secrets.COL_PUSH_ONESIGNAL_API_KEY }}
+      CLUB_OBSERVANCE_AUDIENCE: ${{ secrets.CLUB_OBSERVANCE_AUDIENCE }}
+      CATCH_UP: ${{ inputs.catch_up_christisch_2026 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Check current reminder windows and retain a provider receipt
+        run: |
+          if [ "$CATCH_UP" = "true" ]; then
+            python scripts/observance-reminders.py --catch-up
+          else
+            python scripts/observance-reminders.py
+          fi

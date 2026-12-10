@@ -55,3 +55,12 @@
 .club-observance .observance-cadence { margin-top: .35rem; color: var(--muted); font: 600 .875rem/1.5 var(--sans); }
 .observance-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: .25rem; color: var(--forest); text-decoration: underline; text-underline-offset: .2em; }
 .observance-link:focus-visible, #club-history:focus-visible { outline: 2px solid var(--forest); outline-offset: 4px; }
+
+.observances-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:1rem; margin-bottom:2rem; }
+.observances-grid .club-observance { position:relative; padding:1.25rem; background:#fcf9f0; border:1px solid var(--line); border-top:3px solid var(--forest); border-radius:3px; scroll-margin-top:1rem; }
+.observances-grid .club-observance h2 { padding-right:3.25rem; font-size:clamp(25px,3vw,33px); }
+.observances-grid .club-observance p:not(.observance-cadence):not(.observance-next) { font-size:1.0625rem; }
+.observances-grid .observance-next { color:var(--forest); font:600 .875rem/1.5 var(--sans); }
+.observance-next[hidden] { display:none; }
+.observance-illustration { position:absolute; width:2.5rem; height:2.5rem; top:1.2rem; right:1.15rem; fill:none; stroke:var(--brass); stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+@media(min-width:720px) { .observances-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } }
