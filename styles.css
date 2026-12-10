@@ -299,3 +299,11 @@ details[open]>summary>span { transform:rotate(45deg); }
   .monthly-feature { padding:18px 15px; }
   .monthly-digits strong { font-size:35px; }
 }
+
+.monthly-feature--christisch { border-top-color: var(--forest); }
+.monthly-festive-label { display:none; color:var(--forest); font:italic 1.15rem/1.35 var(--serif); margin:.4rem 0; }
+.monthly-feature--christisch .monthly-festive-label:not([hidden]) { display:block; }
+.monthly-seasonal { border-top:1px solid var(--line); margin-top:.9rem; padding-top:.75rem; }
+.monthly-seasonal h2 { font:1.3rem/1.35 var(--serif); color:var(--forest); }
+.monthly-seasonal p { margin:.3rem 0; }
+.date-seal[hidden] { display:none; }

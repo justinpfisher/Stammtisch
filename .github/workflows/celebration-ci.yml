@@ -33,6 +33,8 @@ on:
       - 'index.html'
       - 'styles.css'
       - 'monthly.mjs'
+      - 'observance-schedule.mjs'
+      - '.github/workflows/observance-reminders.yml'
       - 'stammtisch-monthly.ics'
       - 'assembly.mjs'
       - 'assembly-2027.ics'

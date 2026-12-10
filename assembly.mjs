@@ -1,3 +1,5 @@
+import { readAssemblyCalendar } from './observance-schedule.mjs';
+
 /** Round up partial minutes so the countdown never reaches zero early. */
 export function countdownParts(target, now = Date.now()) {
   const remaining = target - now;
@@ -12,11 +14,31 @@ export function countdownParts(target, now = Date.now()) {
   };
 }
 
-function mountCountdown() {
+async function mountAssembly() {
   const root = document.querySelector('[data-countdown]');
-  const start = document.querySelector('time[data-assembly-start]');
-  if (!root || !start) return;
-  const target = Date.parse(start.dateTime);
+  const dates = document.querySelectorAll('[data-assembly-date]');
+  if (!dates.length) return;
+  const assembly = await readAssemblyCalendar();
+  if (!assembly) return;
+  const target = assembly.start;
+  for (const date of dates) {
+    const time = document.createElement('time');
+    time.dateTime = new Date(target).toISOString();
+    time.textContent = assembly.displayDate+(date.hasAttribute('data-assembly-with-time') ? ' · '+assembly.timeLabel : '');
+    date.replaceChildren(time);
+  }
+  const time = document.querySelector('[data-assembly-time]');
+  if (time) time.textContent = 'Assembly begins at '+assembly.timeLabel;
+  const seal = document.querySelector('[data-assembly-seal]');
+  if (seal) {
+    const month = new Intl.DateTimeFormat('en-CA',{month:'long',timeZone:'UTC'});
+    const [year,,day] = assembly.isoDate.split('-');
+    seal.children[0].textContent = month.format(new Date(assembly.isoDate));
+    seal.children[1].textContent = day;
+    seal.children[2].textContent = year;
+    seal.hidden = false;
+  }
+  if (!root) return;
   const digits = root.querySelector('[data-countdown-digits]');
   const status = root.querySelector('[data-countdown-status]');
   let timer;
@@ -45,4 +67,4 @@ function mountCountdown() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) update(); });
 }
 
-if (typeof document !== 'undefined') mountCountdown();
+if (typeof document !== 'undefined') mountAssembly();

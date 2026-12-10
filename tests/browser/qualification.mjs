@@ -100,7 +100,7 @@ const server=createServer(async(req,res)=>{
   if(/^\/assets\/annals\/[ab]{64}\.jpg$/.test(pathname)){res.setHeader('Content-Type','image/jpeg');res.end(tinyBytes);return;}
   if(documents.has(pathname)){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(documents.get(pathname));return;}
   // Public stylesheet and public brand assets only. Never serve source/data files.
-  if(['/styles.css','/annals.css','/annals-browse.mjs','/monthly.mjs','/assembly.mjs','/celebration.css','/history.css','/annals-photos.css','/annals-photos.mjs','/col-rules-reader.mjs','/col-rules-witness.mjs','/col-rules-register.mjs','/col-numeric-reader.mjs','/col-numeric-baseline.mjs'].includes(pathname)||pathname.startsWith('/assets/')&&!pathname.includes('..')){
+  if(['/styles.css','/annals.css','/annals-browse.mjs','/monthly.mjs','/assembly.mjs','/observance-schedule.mjs','/assembly-2027.ics','/celebration.css','/history.css','/annals-photos.css','/annals-photos.mjs','/col-rules-reader.mjs','/col-rules-witness.mjs','/col-rules-register.mjs','/col-numeric-reader.mjs','/col-numeric-baseline.mjs'].includes(pathname)||pathname.startsWith('/assets/')&&!pathname.includes('..')){
     try{const bytes=await readFile(path.join(root,pathname));res.setHeader('Content-Type',pathname.endsWith('.css')?'text/css':pathname.endsWith('.mjs')?'text/javascript':'application/octet-stream');res.end(bytes);return;}catch{}
   }
   res.writeHead(404).end();
@@ -345,7 +345,7 @@ try{
         assert.match(await hero.locator('h1').innerText(),/The next Stammtisch/);
         await page.waitForFunction(()=>/^\d{4}-\d{2}-\d{2}$/.test(
           document.querySelector('[data-monthly-date]').getAttribute('datetime')||''));
-        assert.match(await hero.innerText(),/8 p.m. Toronto time/);
+        assert.match(await hero.innerText(),/8 p.m. ET/);
         assert.equal(await page.locator('header.site-header nav[aria-label="Main navigation"] a').count(),6);
         if(profile.name==='desktop-chromium'){
           assert.ok(await page.locator('header.site-header nav[aria-label="Main navigation"]').isVisible());
@@ -363,6 +363,23 @@ try{
         }
         await noOverflow(page);
       });
+      await check(browser,profile,'one monthly countdown follows the seasonal boundaries',async page=>{
+        await page.clock.setFixedTime(new Date('2026-11-19T15:00:00Z'));
+        await page.goto(origin+'/index.html');
+        await page.locator('[data-christisch-upcoming]').waitFor({state:'visible'});
+        assert.match(await page.locator('[data-monthly-date]').innerText(),/November 20/);
+        assert.equal(await page.locator('.monthly-countdown').count(),1);
+        await page.clock.setFixedTime(new Date('2026-11-21T01:00:00Z'));
+        await page.reload();
+        await page.locator('[data-christisch-particulars]').waitFor({state:'visible'});
+        assert.match(await page.locator('[data-monthly-date]').innerText(),/December 18/);
+        await page.clock.setFixedTime(new Date('2026-12-19T01:00:00Z'));
+        await page.reload();
+        assert.match(await page.locator('[data-monthly-date]').innerText(),/January 15/);
+        assert.equal(await page.locator('[data-christisch-particulars]').isVisible(),false);
+        assert.equal(await page.locator('.monthly-countdown').count(),1);
+        await page.locator('[data-assembly-date] time').waitFor({state:'visible'});
+      });
       await check(browser,profile,'chronological cards and accessible category filtering',async page=>{
         await page.goto(origin+'/annals.html');
         const cards=page.locator('.annal-stream .annal-entry');
@@ -370,6 +387,11 @@ try{
         assert.equal(await cards.first().getAttribute('id'),'offline-browser-quote');
         const columns=await page.locator('.annal-stream').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length);
         assert.equal(columns,profile.name==='desktop-chromium'?2:1);
+        if(profile.name==='desktop-chromium'){
+          assert.ok(await page.locator('.annal-stream').evaluate(e=>e.classList.contains('is-staggered')));
+          const sorted=await cards.evaluateAll(list=>list.map(card=>card.getBoundingClientRect().top));
+          assert.ok(sorted.every((y,i)=>!i||y>=sorted[i-1]),'Masonry keeps chronological reading order');
+        }
         await page.getByRole('link',{name:'Remarks',exact:true}).click();
         assert.equal(await page.locator('.annal-stream .annal-entry:visible').count(),1);
         assert.equal(await page.locator('.annal-stream .annal-entry:visible').first().getAttribute('id'),'offline-browser-quote');
@@ -528,6 +550,9 @@ try{
           await page.setViewportSize({width,height:740});
           await page.goto(origin+'/history.html');
           assert.equal(await page.getByRole('heading',{level:1}).innerText(),'Club Observances');
+          assert.equal(await page.locator('.club-observance svg').count(),1);
+          assert.equal(await page.locator('.observances-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=720?2:1);
+          await page.locator('#christisch .observance-next time').waitFor({state:'visible'});
           if(width<600){
             await page.locator('.mobile-site-navigation summary').click();
             assert.equal(await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Club Observances'}).isVisible(),true);

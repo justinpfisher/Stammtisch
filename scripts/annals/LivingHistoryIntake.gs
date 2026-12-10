@@ -102,6 +102,7 @@ function annalsHistoryIntakeContext_(){
   var context=AnnalsHistoryNarrative.generationContext(edition,hash,AnnalsAuto.sensitiveText,
     AnnalsProduction.HISTORY_REFERENCE_LIMIT);
   if(context&&routed){
+    context.editorialReference=AnnalsHistoryNarrative.editorialContinuity(edition,AnnalsAuto.sensitiveText);
     context.destinationContext={baseDigest:state.digest,observances:edition.observances.map(function(o){
       return {id:o.id,heading:o.heading,cadence:o.cadence,digest:hash(o)};
     })};

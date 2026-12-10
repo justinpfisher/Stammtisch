@@ -1406,7 +1406,7 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
     var requestBody=JSON.stringify(AnnalsProduction.request(text,images,historyContext&&historyContext.reference,
       destinationContext&&destinationContext.observances.map(function(o){
         return {id:o.id,heading:o.heading,cadence:o.cadence};
-      })));
+      }),historyContext&&historyContext.editorialReference));
     var month = Utilities.formatDate(new Date(), 'America/Toronto', 'yyyy-MM');
     var ledger = AnnalsProduction.reserve(JSON.parse(p.getProperty('ANNALS_BUDGET_LEDGER') || 'null'), month);
     p.setProperty('ANNALS_BUDGET_LEDGER', JSON.stringify(ledger)); // before any network request

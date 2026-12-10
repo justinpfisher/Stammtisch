@@ -394,8 +394,41 @@ function annalsBriefHistoryChapters_(){
   ];
 }
 
+// Only the two approved record-based display passages are rewritten. Exact Annals
+// sources, attested passages, and later unrelated contributions remain intact.
+function annalsObservancesEditorial_(current){
+  var updates=[
+    ['chapters','gatherings','opening-1',"at eight o’clock by the Eastern clock, which in winter stands five hours behind Greenwich",
+      'at eight o’clock Eastern, five hours behind Greenwich in winter'],
+    ['observances','monthly-observance','opening',
+      'The company assembles on the third Friday of each month at eight o’clock, Toronto time. The calendar, at least, has been relieved of further deliberation.',
+      'The company assembles on the third Friday of each month at eight o’clock, in accordance with the prevailing Eastern Time convention.']
+  ];
+  var projection=annalsHistoryLedgerProjection_(current);
+  for(var [field,id,passage,before,after] of updates){
+    var section=projection[field].find(function(section){return section.id===id;});
+    var target=section&&section.passages.find(function(p){return p.id===passage;});
+    if(!target||!target.sources.length||!target.sources.every(function(source){return source.kind==='record';})||
+      target.text.split(before).length!==2||(field==='observances'&&target.text!==before))
+      throw new Error('Approved gathering copy no longer matches its published source');
+    var revised=Object.assign({},target,{text:target.text.replace(before,after)});
+    projection[field]=projection[field].map(function(entry){
+      return entry===section?Object.assign({},entry,{passages:entry.passages.map(function(p){
+        return p===target?revised:p;
+      })}):entry;
+    });
+  }
+  return projection;
+}
+
 function annalsHistoryEditorialCandidate_(){
   var state=annalsBoundMaintenanceState_(false);
+  if(state.current.schemaVersion===3&&state.current.christischAnnalsRetired){
+    if(!annalsHistoryPublicEdition_(state))throw new Error('Editorial refresh requires the exact live edition');
+    var projection=annalsObservancesEditorial_(state.current);
+    return {state:state,chapters:projection.chapters,projection:projection,
+      digest:annalsHash_(AnnalsProduction.serial({base:state.digest,projection:projection}))};
+  }
   if(state.digest!==ANNALS_HISTORY_EDITORIAL_BASE_&&state.digest!==ANNALS_HISTORY_BRIEF_BASE_)
     throw new Error('Editorial refresh requires the exact reconciled opening edition');
   var live=JSON.parse(annalsHistoryReadPublic_('https://stammtischbrewery.com/data/club-history.json'));
@@ -411,7 +444,8 @@ function annalsHistoryEditorialCandidate_(){
 function annalsPreviewHistoryEditorial(nonce){
   return annalsUiCall_(nonce,function(){return annalsLocked_(function(){
     var candidate=annalsHistoryEditorialCandidate_();
-    return {chapters:candidate.chapters,previewDigest:candidate.digest};
+    return Object.assign({chapters:candidate.chapters,previewDigest:candidate.digest},
+      candidate.projection?{observances:candidate.projection.observances}:{});
   });});
 }
 function annalsPublishHistoryEditorial(nonce,expectedDigest,confirmed){
@@ -419,6 +453,10 @@ function annalsPublishHistoryEditorial(nonce,expectedDigest,confirmed){
     if(confirmed!==true)throw new Error('Confirm the editorial preview first');
     var candidate=annalsHistoryEditorialCandidate_(), state=candidate.state;
     if(expectedDigest!==candidate.digest)throw new Error('Editorial preview changed');
+    if(candidate.projection)return annalsDispatchHistoryRevision_(state.root,null,{
+      operation:'observances-editorial-refresh',destinations:annalsHistoryDestinationFields_(candidate.projection),
+      boundLedger:Object.assign({},state.ledger,candidate.projection)
+    },3,candidate.chapters,3,state.current.revision);
     return annalsDispatchHistoryRevision_(state.root,null,{
       operation:'opening-editorial-refresh',
       boundLedger:Object.assign({},state.ledger,{chapters:candidate.chapters})
