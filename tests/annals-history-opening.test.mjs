@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyHistoryRevision, emptyHistory, historyDigest, renderHistory } from '../scripts/annals/HistoryPublisher.mjs';
 import { historyBacklinks, subtractStaleHistory } from '../scripts/annals/BoundHistory.mjs';
+import History from '../scripts/annals/HistoryCore.js';
+import { contentDigest } from '../scripts/annals/ApprovedRenderer.mjs';
 
 const modules=['PilotCore.js','ProductionCore.js','AutoCore.js','Production.gs','HistoryProduction.gs']
   .map(name=>[name,readFileSync(new URL('../scripts/annals/'+name,import.meta.url),'utf8')]);
@@ -91,6 +93,102 @@ const fixture=(options={})=>{
   const readback=()=>{publicHistory=applyHistoryRevision({current:today,event:events[0],secret:key,enabled:true,now:tick});};
   return {c,archive,packet,events,props,store,files,source,original,eligibility,member,allowed,readback};
 };
+
+function observancesFixture(){
+  const predecessor=JSON.parse(readFileSync(new URL('./fixtures/club-history-revision-3.json',import.meta.url),'utf8'));
+  const f=fixture({currentHistory:predecessor}), folders=new Map(), publicKey='fictional Annals public approval for Observances';
+  const publicRecords={schemaVersion:1,entries:[],approvals:[]};
+  f.props.ANNALS_PUBLISH_SIGNING_KEY=publicKey;
+  f.store.set('history-published-private.json',predecessor);
+  f.store.set('history-bound-ledger-private.json',{
+    schemaVersion:1,privateOpeningPacketSha256:'b'.repeat(64),chapters:predecessor.chapters
+  });
+  const join=(key,payload)=>createHmac('sha256',key).update(serial(payload)).digest('hex');
+  for(const entryId of Object.keys(History.christischArchive)){
+    const entry={id:entryId,category:'club_history',title:'Fictional Christisch account',
+      summary:'Fictional evidence for the owner release test.',year:2026,dateLabel:'',sortDate:'',credit:'anonymous',
+      quoteVerbatim:'',recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]}};
+    const proof={entryId,approvedAt:at,contentSha256:contentDigest(entry),mode:'standing-consent-text-v1',
+      consents:{publication:true,quotePublication:false,recipeVerified:false,namedAttribution:false,photoPublication:false}};
+    const approval={...proof,signature:join(publicKey,{entry,approval:proof})};
+    const {mode,...fields}=proof;
+    const unsigned={...fields,reviewedBy:'standing-consent-automation-v1'};
+    const receipt={...unsigned,signature:join(f.props.ANNALS_APPROVAL_KEY,{entry,receipt:unsigned})};
+    const id=entryId.slice(6)+'0'.repeat(40);
+    const source={...f.source,sourceId:id,source:{...f.source.source,
+      receivedAt:'2026-10-10T17:00:00.000Z',subject:'Club observance',excerpt:'The company gathered for its customary exchange.'}};
+    const files=new Map([
+      ['source-private.json',source],
+      ['approval-private.json',{entry,publication:approval,receipt,approvalMode:mode,publicationState:'dispatch_accepted'}],
+      ['auto-decision-private.json',{state:'eligible',policy:mode,contentSha256:approval.contentSha256,
+        sourceDigest:digest(source.source.subject+'\n'+source.source.excerpt)}]
+    ]);
+    folders.set(id,{getName:()=>id,files});
+    publicRecords.entries.push(entry);
+    publicRecords.approvals.push(approval);
+  }
+  let live=predecessor;
+  const root={searchFolders(query){
+    const match=[...folders].find(([id])=>query.includes("'"+id.slice(0,24)+"'"));
+    let available=!!match;
+    return {hasNext:()=>available,next:()=>{available=false;return match[1];}};
+  }};
+  f.c.AnnalsHistory={...History,christischArchive:Object.fromEntries(
+    publicRecords.approvals.map(r=>[r.entryId,r.contentSha256]))};
+  f.c.annalsRoot_=()=>root;
+  f.c.annalsPrivate_=folder=>folder;
+  f.c.annalsFile_=(folder,name)=>(folder.files||f.store).has(name);
+  f.c.annalsRead_=(folder,name)=>(folder.files||f.store).get(name);
+  const cards=publicRecords.entries.map(e=>'<article class="annal-entry" id="'+e.id+'"></article>').join('');
+  f.c.annalsHistoryReadPublic_=url=>url.endsWith('/annals.html')?cards:
+    url.endsWith('/history.html')?renderHistory(live)+'\n':JSON.stringify(live);
+  f.c.annalsOpeningArchive_=()=>publicRecords;
+  f.c.UrlFetchApp.fetch=url=>({getResponseCode:()=>200,
+    getContentText:()=>url.endsWith('/history.html')?renderHistory(live)+'\n':JSON.stringify(live)});
+  const accept=()=>{
+    live=applyHistoryRevision({current:live,event:f.events.at(-1),secret:f.props.ANNALS_HISTORY_SIGNING_KEY,
+      enabled:true,now:new Date(at)});
+    return live;
+  };
+  return {...f,folders,publicRecords,accept};
+}
+
+test('Club Observances owner stages use one journal and require an exact served opening before card retirement',()=>{
+  const f=observancesFixture(), c=f.c;
+  assert.throws(()=>c.annalsPreviewClubObservances('other',false),/Not owner/);
+  assert.throws(()=>c.annalsPreviewClubObservances('owner',true),/Both exact Christisch treatments/);
+  const opening=c.annalsPreviewClubObservances('owner',false);
+  assert.equal(opening.stage.christischAnnalsRetired,false);
+  assert.equal(c.annalsPublishClubObservances('owner',false,opening.previewDigest,true).dispatchAccepted,true);
+  assert.equal(c.annalsReconcileHistory('owner').verified,false);
+  assert.throws(()=>c.annalsPreviewClubObservances('owner',true),/Reconcile the prior History revision/);
+  assert.equal(f.accept().revision,4);
+  assert.equal(c.annalsReconcileHistory('owner').verified,true);
+  const retire=c.annalsPreviewClubObservances('owner',true);
+  assert.equal(c.annalsPublishClubObservances('owner',true,retire.previewDigest,true).dispatchAccepted,true);
+  assert.equal(f.accept().christischAnnalsRetired,true);
+  assert.equal(c.annalsReconcileHistory('owner').verified,true);
+  assert.equal(f.store.get('history-bound-ledger-private.json').christischAnnalsRetired,true);
+  assert.throws(()=>c.annalsPublishClubObservances('owner',true,retire.previewDigest,true),/Both exact Christisch treatments/);
+  assert.equal(f.events.length,2);
+  assert.doesNotMatch(JSON.stringify(f.events),/example\.test|sourceDigest|reviewedBy|currentGrant|eligibility/);
+});
+
+test('Club Observances preview loses eligibility if the exact supporting rights or custody changes',()=>{
+  const changes=[
+    [f=>{f.member.status='revoked';},/custody or standing rights/],
+    [f=>{f.folders.values().next().value.files.get('source-private.json').source.excerpt+=' Changed.';},/original eligibility receipt/],
+    [f=>{f.folders.values().next().value.files.set('removal-private.json',{});},/custody or standing rights/],
+    [f=>{f.publicRecords.approvals[1].contentSha256='0'.repeat(64);},/supporting Christisch archive/]
+  ];
+  for(const [mutate,error] of changes){
+    const f=observancesFixture(), c=f.c, preview=c.annalsPreviewClubObservances('owner',false);
+    mutate(f);
+    assert.throws(()=>c.annalsPublishClubObservances('owner',false,preview.previewDigest,true),error);
+    assert.equal(f.events.length,0);
+    assert.equal(f.store.has('history-pending-private.json'),false);
+  }
+});
 
 test('opening signed via the existing owner-only route; ledger advances only after exact served bytes',()=>{
   const f=fixture(),c=f.c;

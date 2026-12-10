@@ -165,7 +165,7 @@ export function stageCandidate({state,files,envelope,secret,enabled=false,now=ne
     'data/col-rules-versions.json':JSON.stringify({...versions,versions:[...versions.versions,version]},null,2)+'\n',
     'docs/celebration-of-life-rules.md':updatedMarkdown,
     'celebration.html':html.slice(0,begin)+topics+'\n'+html.slice(end),
-    'col-revisions.html':renderRegister(nextRegister)+'\n'
+    'col-revisions.html':renderRegister(nextRegister,html)+'\n'
   };
   const candidate={schemaVersion:3,kind:'non-operative-col-candidate',revisionId:record.id,baseVersion:base.id,baseDigest:base.digest,
     previous:currentOperation(state)?.candidateDigest||null,requestedEffectiveAt:record.effectiveAt,stagedAt:clock(now),
@@ -266,9 +266,9 @@ export function materializeConfirmed(candidate,operation,publicationAt){
 }
 export function materializeFiles(files,operation,publicationAt){
   if(operation.phase!=='release_pending'||operation.confirmation?.candidateDigest!==operation.candidateDigest||!publicationAt)throw Error('No independently confirmed activation clock');
-  const at=Rules.stamp(publicationAt),{register,versions}=snapshot(files),record=register.revisions.at(-1);
+  const at=Rules.stamp(publicationAt),{register,versions,html}=snapshot(files),record=register.revisions.at(-1);
   if(Date.parse(at)<Date.parse(operation.confirmation.observedAt)||record.id!==operation.revisionId)throw Error('Publication clock precedes independent observation');
   const version={...versions.versions.at(-1),verified:true,publishedAt:at,effectiveAt:at,confirmedAt:at};
   const nextRegister={...register,revisions:[...register.revisions.slice(0,-1),{...record,publishedAt:at,effectiveAt:at,state:'active'}]};
-  return {...files,'data/col-rules-register.json':JSON.stringify(nextRegister,null,2)+'\n','data/col-rules-versions.json':JSON.stringify({...versions,versions:[...versions.versions.slice(0,-1),version]},null,2)+'\n','col-revisions.html':renderRegister(nextRegister)+'\n'};
+  return {...files,'data/col-rules-register.json':JSON.stringify(nextRegister,null,2)+'\n','data/col-rules-versions.json':JSON.stringify({...versions,versions:[...versions.versions.slice(0,-1),version]},null,2)+'\n','col-revisions.html':renderRegister(nextRegister,html)+'\n'};
 }

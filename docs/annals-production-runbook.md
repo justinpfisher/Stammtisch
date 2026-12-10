@@ -57,3 +57,21 @@ the actual domain. A failed or uncertain dispatch is not authority to resend.
 An ordinary signed Annals correction or withdrawal may subtract no-longer-supported History
 text, links or contributor credit in the same commit. It cannot insert new narrative. The
 standalone History signer remains the only publisher for additions and rewording.
+
+### Club Observances and Living History
+
+Use the existing owner-only History desk and signed publisher for the two initial stages.
+Verify the current signed predecessor and both Christisch sources through the desk. Publish
+the combined opening with both Annals cards present. After the new JSON, HTML and both
+Christisch treatments are verified live, use the separate retirement preview. Then verify
+the two neutral legacy links and the retained signed archive. An uncertain dispatch stays
+in the existing journal for reconciliation.
+
+Once the combined edition and retirement have been verified, the same one-shot assessment
+can propose Annals, Observances, History or private retention. Match editorial changes to
+the exact assessed source and current standing rights. Keep unpublished source evidence
+and the source-to-destination record private. An archive-only receipt ends processing
+without a public link. An accepted editorial dispatch that is still unverified after 24
+hours has a private owner alert. The contributor's publication receipt contains only
+verified links. A genuine contribution is needed to qualify unattended publication.
+Verify the public release and ordinary scheduled execution separately.

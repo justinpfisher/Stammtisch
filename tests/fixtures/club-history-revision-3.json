@@ -1,0 +1,79 @@
+{
+  "chapters": [
+    {
+      "heading": "The early days",
+      "id": "origins",
+      "passages": [
+        {
+          "id": "opening-1",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "club-recollection"
+            }
+          ],
+          "text": "The beginnings of the Club are to be found, sometime before the pandemic, in the perfectly ordinary circumstance of six friends getting together whenever they could. Both evenings in company and weekends at the cottage are remembered from this early period. The surviving recollections do not permit either to claim precedence."
+        }
+      ]
+    },
+    {
+      "heading": "The third Friday",
+      "id": "gatherings",
+      "passages": [
+        {
+          "id": "opening-1",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "club-recollection"
+            },
+            {
+              "kind": "record",
+              "ref": "monthly-stammtisch"
+            }
+          ],
+          "text": "Once the pleasure of assembling had been established, there remained the less agreeable business of arranging to do it again. In due course the Club set aside the third Friday of each month, at eight o’clock by the Eastern clock, which in winter stands five hours behind Greenwich. This relieved six calendars of the obligation to enter into fresh negotiations on every occasion."
+        }
+      ]
+    },
+    {
+      "heading": "Club traditions",
+      "id": "traditions",
+      "passages": [
+        {
+          "id": "opening-1",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "club-recollection"
+            }
+          ],
+          "text": "Several of the Club’s observances owe their existence to a suggestion originally advanced for no more solemn purpose than the diversion of the company. The company, finding the suggestion agreeable, would then bestow upon it rather more attention than the occasion strictly warranted."
+        }
+      ]
+    },
+    {
+      "heading": "The Annual Gentlemen’s Assembly",
+      "id": "assemblies",
+      "passages": [
+        {
+          "id": "opening-1",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "club-recollection"
+            },
+            {
+              "kind": "record",
+              "ref": "huntsville-assembly"
+            }
+          ],
+          "text": "The cottage weekend itself came, in time, to bear the title of Annual Gentlemen’s Assembly."
+        }
+      ]
+    }
+  ],
+  "revision": 3,
+  "schemaVersion": 2,
+  "updatedAt": "2026-11-22T04:44:18.440Z"
+}

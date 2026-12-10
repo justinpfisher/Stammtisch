@@ -46,7 +46,7 @@ var AnnalsLivingHistory=(function(){
     return current;
   }
 
-  function supportedClaims(claims,source,entry){
+  function originalClaims(claims,source){
     var original=source.source;
     if(typeof original.subject!=='string'||typeof original.excerpt!=='string'||
       /^\s*fwd?:/i.test(original.subject)||example.test(original.subject+'\n'+original.excerpt))return false;
@@ -56,11 +56,16 @@ var AnnalsLivingHistory=(function(){
     return screened.valid&&claims.every(function(c){
       return typeof c.span==='string'&&c.span.length>=18&&c.span.trim()===c.span&&
         !/["“”«»<>\r\n]/.test(c.span)&&!AnnalsAuto.sensitiveText(c.span)&&AnnalsAuto.censor(c.span)===c.span&&
-        containsSpan(own[c.field],c.span)&&containsSpan(screened[c.field],c.span)&&
-        [entry.title,entry.summary].some(function(t){return containsSpan(t,c.span);});
+        containsSpan(own[c.field],c.span)&&containsSpan(screened[c.field],c.span);
     });
   }
-  return Object.freeze({fromEntry:fromEntry,removeRevokedCredit:removeRevokedCredit,supportedClaims:supportedClaims});
+  function supportedClaims(claims,source,entry){
+    return originalClaims(claims,source)&&claims.every(function(c){
+      return [entry.title,entry.summary].some(function(t){return containsSpan(t,c.span);});
+    });
+  }
+  return Object.freeze({fromEntry:fromEntry,removeRevokedCredit:removeRevokedCredit,
+    originalClaims:originalClaims,supportedClaims:supportedClaims});
 })();
 
 function annalsHistoryPublicEdition_(state){
@@ -74,18 +79,211 @@ function annalsHistoryPublicEdition_(state){
 function annalsHistoryIntakeContext_(){
   if(typeof AnnalsHistoryNarrative==='undefined'||
       annalsProps_().getProperty('ANNALS_HISTORY_PUBLICATION_ENABLED')!=='true')return null;
-  var state=annalsBoundMaintenanceState_(false), edition=state.current;
+  var state;
+  try{state=annalsBoundMaintenanceState_(false,true);}
+  catch(error){
+    var known=annalsRead_(annalsRoot_(),'history-published-private.json');
+    if(known&&known.schemaVersion===3&&known.christischAnnalsRetired)return {destinationsUnavailable:true};
+    throw error;
+  }
+  var edition=state.current, routed=edition.schemaVersion===3&&edition.christischAnnalsRetired;
   var proof=annalsRead_(state.root,'history-context-live-private.json');
   if(!proof||proof.revision!==edition.revision||proof.digest!==state.digest||!Number.isFinite(Date.parse(proof.verifiedAt))){
     // The exact-edition receipt already written by an earlier deployment is sufficient.
     var pending=annalsRead_(state.root,'history-pending-private.json');
     if(!pending||pending.verificationKind!=='exact_site'||pending.verifiedRevision!==edition.revision||
-       pending.document?.revision!==edition.revision||pending.approval?.contentSha256!==state.digest)return null;
+       pending.document?.revision!==edition.revision||pending.approval?.contentSha256!==state.digest)
+      return routed?{destinationsUnavailable:true}:null;
     var published=annalsRead_(state.root,'history-live-'+edition.revision+'-private.json');
-    if(!published||published.digest!==state.digest||!Number.isFinite(Date.parse(published.verifiedAt)))return null;
+    if(!published||published.digest!==state.digest||!Number.isFinite(Date.parse(published.verifiedAt)))
+      return routed?{destinationsUnavailable:true}:null;
   }
-  return AnnalsHistoryNarrative.generationContext(edition,value=>annalsHash_(AnnalsProduction.serial(value)),
-    AnnalsAuto.sensitiveText,AnnalsProduction.HISTORY_REFERENCE_LIMIT);
+  var hash=function(value){return annalsHash_(AnnalsProduction.serial(value));};
+  var context=AnnalsHistoryNarrative.generationContext(edition,hash,AnnalsAuto.sensitiveText,
+    AnnalsProduction.HISTORY_REFERENCE_LIMIT);
+  if(context&&routed){
+    context.destinationContext={baseDigest:state.digest,observances:edition.observances.map(function(o){
+      return {id:o.id,heading:o.heading,cadence:o.cadence,digest:hash(o)};
+    })};
+  }
+  return context||(routed?{destinationsUnavailable:true}:null);
+}
+
+function annalsDestinationAssessmentSignature_(id,source,attempt,responseText,plan){
+  if(!/^[a-f0-9]{64}$/.test(id)||!source||source.sourceId!==id||
+    source.senderAuthenticated!==true||source.clubMemberAuthenticated!==true||source.externalContributionAtReceipt!==false||
+    !attempt||!attempt.destinationContext||!/^[a-f0-9]{64}$/.test(attempt.historyRequestSha256)||
+    !plan||typeof responseText!=='string')return null;
+  var serial=AnnalsProduction.serial;
+  return annalsPrivateReceiptSignature_({
+    sourceId:id,sourceSha256:annalsHash_(serial(source)),attemptSha256:annalsHash_(serial(attempt)),
+    requestSha256:attempt.historyRequestSha256,responseSha256:annalsHash_(responseText),plan:plan
+  },'annals-destination-assessment-v1');
+}
+
+function annalsStoredDestinationAssessment_(folder,id,source,draft){
+  if(draft.destinationPlan===undefined)return null;
+  var attempt=annalsRead_(folder,'ai-attempt-private.json'), response=annalsRead_(folder,'ai-response-private.json');
+  if(!attempt||attempt.model!==AnnalsProduction.MODEL||
+    !Number.isSafeInteger(attempt.imageInputCount)||attempt.imageInputCount<0||attempt.imageInputCount>3||
+    !response||response.model!==attempt.model||response.httpStatus!==200||
+    typeof response.responseText!=='string'||response.responseText.length>100000||
+    !/^[a-f0-9]{64}$/.test(response.destinationAssessmentSignature))throw new Error('Missing destination assessment proof');
+  var parsed=AnnalsProduction.response(JSON.parse(response.responseText),attempt.imageInputCount>0,true);
+  var signature=annalsDestinationAssessmentSignature_(id,source,attempt,response.responseText,parsed.destinationPlan);
+  if(signature!==response.destinationAssessmentSignature||
+    AnnalsProduction.serial(parsed.destinationPlan)!==AnnalsProduction.serial(draft.destinationPlan))
+    throw new Error('Destination assessment changed');
+  return {plan:parsed.destinationPlan,signature:signature,attempt:attempt,assessment:parsed};
+}
+
+function annalsPrepareIntegration_(state,id,source,assessment){
+  var serial=AnnalsProduction.serial, hash=function(value){return annalsHash_(serial(value));};
+  var current=state.current, attempt=assessment.attempt, context=attempt.destinationContext;
+  var chapters=current.chapters.slice(), observances=current.observances.slice(), scopes=[], covered=[], held=[];
+  var sourceText=source.source.subject+'\n'+source.source.excerpt;
+  var sourceEligible=assessment.assessment.riskFlags.length===0&&
+    ['anecdote','description','other'].includes(assessment.assessment.interpretation.intent)&&
+    !/\b(?:correction|retract|withdraw|disagree|misremember|contrary|actually|however|although)\b/i.test(sourceText);
+  for(var op of assessment.plan.integrations){
+    var text=sourceEligible&&AnnalsLivingHistory.originalClaims([op],source)&&
+      AnnalsHistoryNarrative.automaticSentence(op.span,AnnalsAuto.sensitiveText);
+    var isHistory=op.destination==='history', sections=isHistory?chapters:observances;
+    var index=sections.findIndex(function(section){return section.id===op.target;});
+    var previous=index<0?null:sections[index], recorded=isHistory?
+      attempt.historyContext.chapterDigests[op.target]:
+      context.observances.find(function(o){return o.id===op.target;})?.digest;
+    if(!text||!isHistory&&!/\b(?:every|weekly|monthly|annually|customarily|tradition|custom|each (?:year|month|week|meeting|gathering))\b/i.test(op.span)||
+      previous&&(hash(previous)!==recorded||
+      !isHistory&&(op.heading!==previous.heading||op.cadence!==previous.cadence))||
+      !previous&&(isHistory||recorded||!annalsNewObservanceSupported_(op)||
+        observances.some(function(o){return o.heading.toLowerCase()===op.heading.toLowerCase();}))){
+      held.push(op.destination);
+      continue;
+    }
+    var duplicate=previous&&previous.passages.find(function(p){return p.text===text;});
+    if(duplicate&&duplicate.sources.some(function(s){return s.kind!=='attested';})){
+      covered.push({destination:op.destination,target:op.target,passage:duplicate.id});
+      continue;
+    }
+    if(duplicate&&duplicate.sources.length>=30||
+      !duplicate&&previous&&previous.passages.length>=(isHistory?150:30)||!previous&&observances.length>=40){
+      held.push(op.destination);
+      continue;
+    }
+    var passageId=duplicate?duplicate.id:'source-'+hash({id:id,destination:op.destination,target:op.target}).slice(0,24);
+    var grant=annalsConsentRegistry_().members[source.source.sender.toLowerCase()];
+    var scope={destination:op.destination,target:op.target,passage:passageId};
+    var fingerprint=annalsPrivateReceiptSignature_({
+      scope:scope,sourceSha256:hash(source),grantSha256:hash(grant),assessment:assessment.signature,
+      contentSha256:hash(text),previousDigest:state.digest,nextRevision:current.revision+1
+    },'annals-destination-source-v1');
+    if(!fingerprint||!duplicate&&previous&&previous.passages.some(function(p){return p.id===passageId;})){
+      held.push(op.destination);
+      continue;
+    }
+    var passage={id:passageId,text:text,sources:[{kind:'attested',fingerprint:fingerprint}]};
+    if(duplicate)sections[index]=Object.assign({},previous,{passages:previous.passages.map(function(p){
+      return p===duplicate?Object.assign({},p,{sources:p.sources.concat(passage.sources)}):p;
+    })});
+    else if(previous)sections[index]=Object.assign({},previous,{passages:previous.passages.concat([passage])});
+    else sections.push({id:op.target,heading:op.heading,cadence:op.cadence,passages:[passage]});
+    scopes.push(Object.assign(scope,{fingerprint:fingerprint}));
+  }
+  return {chapters:chapters,observances:observances,scopes:scopes,covered:covered,held:held};
+}
+
+function annalsNewObservanceSupported_(op){
+  if(!op.target.startsWith('observance-')||op.target==='observance-'||
+    !/^[\p{L}\p{N}][\p{L}\p{N} ’'–-]{2,79}$/u.test(op.heading)||
+    !/^(?:annual(?:ly)?|monthly|weekly|every (?:[a-z]+ ){0,3}[a-z]+)$/i.test(op.cadence)||
+    AnnalsAuto.sensitiveText(op.heading+' '+op.cadence))return false;
+  let evidence=' '+op.span.toLowerCase().replace(/[^\p{L}\p{N} ’'–-]+/gu,' ')+' ';
+  return evidence.includes(' '+op.heading.toLowerCase()+' ')&&evidence.includes(' '+op.cadence.toLowerCase()+' ');
+}
+
+function annalsDestinationLinks_(current,scopes){
+  var links=new Set();
+  for(var scope of scopes){
+    var isHistory=scope.destination==='history', sections=isHistory?current.chapters:current.observances;
+    var section=sections.find(function(s){return s.id===scope.target;});
+    if(!section||!section.passages.some(function(p){
+      return p.id===scope.passage&&(!scope.fingerprint||p.sources.some(function(s){return s.fingerprint===scope.fingerprint;}));
+    }))continue;
+    links.add('https://stammtischbrewery.com/history.html#'+(isHistory?'history-'+scope.target+'-'+scope.passage:scope.target));
+  }
+  return Array.from(links);
+}
+
+function annalsNotifyIntegratedDestination_(folder,source,links){
+  var name='editorial-destination-email-private.json';
+  if(!links.length||!annalsOrdinaryPublicationAllowed_(source)||annalsFile_(folder,name))return;
+  annalsWriteOnce_(folder,name,{state:'attempted_once',at:new Date().toISOString()});
+  try{GmailApp.sendEmail(source.source.sender,'Your Stammtisch contribution is published',
+    'These destinations have been verified on the public website:\n'+links.join('\n')+
+    '\n\nFor a correction or withdrawal, contact the Club owner.');}
+  catch(ignored){/* The single mail attempt is durable. */}
+}
+
+function annalsRouteDestinations_(folder,id,source,draft){
+  var assessment=annalsStoredDestinationAssessment_(folder,id,source,draft);
+  if(!assessment)return {annals:true,handled:false};
+  var plan=assessment.plan, routeName='destination-disposition-private.json';
+  var prior=annalsRead_(folder,routeName);
+  if(!plan.integrations.length){
+    if(!plan.annals&&!prior)annalsWriteOnce_(folder,routeName,
+      {state:'archived_only',assessment:assessment.signature,at:new Date().toISOString()});
+    return {annals:plan.annals,handled:!plan.annals};
+  }
+  if(prior&&prior.assessment===assessment.signature&&prior.state==='editorial_settled')
+    return annalsVerifiedDestinationOutcome_(folder,plan,prior);
+  if(!annalsOrdinaryPublicationAllowed_(source)||annalsFile_(folder,'quarantine-private.json')||
+    annalsFile_(folder,'removal-private.json'))return {annals:false,handled:false};
+  annalsOrdinarySourceGate_(source);
+  var root=annalsRoot_(), pending=annalsRead_(root,'history-pending-private.json');
+  if(pending&&pending.state!=='verified_live')return {annals:plan.annals,handled:true};
+  var state=annalsBoundMaintenanceState_(false);
+  if(state.current.schemaVersion!==3||!state.current.christischAnnalsRetired)return {annals:false,handled:true};
+  var records=state.ledger.destinationSources||{}, stored=records[id];
+  var serial=AnnalsProduction.serial;
+  if(stored){
+    if(stored.assessment!==assessment.signature)return {annals:false,handled:false};
+    var proof=annalsRead_(root,'history-live-'+stored.revision+'-private.json');
+    if(!proof||!Number.isFinite(Date.parse(proof.verifiedAt))||!annalsHistoryPublicEdition_(state))
+      return {annals:plan.annals,handled:true};
+    var links=annalsDestinationLinks_(state.current,stored.scopes.concat(stored.covered));
+    annalsNotifyIntegratedDestination_(folder,source,links);
+    var outcome={state:'editorial_settled',revision:stored.revision,
+      assessment:assessment.signature,held:stored.held,links:links};
+    annalsWriteOnce_(folder,routeName,outcome);
+    return annalsVerifiedDestinationOutcome_(folder,plan,outcome);
+  }
+  if(!annalsHistoryPublicEdition_(state))return {annals:plan.annals,handled:true};
+  var projection=annalsPrepareIntegration_(state,id,source,assessment);
+  if(!projection.scopes.length){
+    var links=annalsDestinationLinks_(state.current,projection.covered);
+    annalsNotifyIntegratedDestination_(folder,source,links);
+    var outcome={state:'editorial_settled',revision:state.current.revision,
+      assessment:assessment.signature,held:projection.held,links:links};
+    annalsWriteOnce_(folder,routeName,outcome);
+    return annalsVerifiedDestinationOutcome_(folder,plan,outcome);
+  }
+  var saved={revision:state.current.revision+1,assessment:assessment.signature,scopes:projection.scopes,
+    covered:projection.covered,held:projection.held};
+  var projected={chapters:projection.chapters,observances:projection.observances,christischAnnalsRetired:true};
+  var review={operation:'integrate-member-destinations',destinations:annalsHistoryDestinationFields_(projected),
+    attestedOperations:projection.scopes.map(function(scope){return Object.assign({action:'integrate'},scope);}),
+    boundLedger:Object.assign({},state.ledger,projected,{destinationSources:Object.assign({},records,{[id]:saved})})};
+  annalsDispatchHistoryRevision_(folder,id,review,3,projected.chapters,3,state.current.revision);
+  // Use the existing serialized publisher. The Annals projection is considered
+  // independently once this signed dispatch has settled.
+  return {annals:false,handled:true};
+}
+
+function annalsVerifiedDestinationOutcome_(folder,plan,outcome){
+  if(outcome.held.length&&outcome.links.length)
+    annalsNotifyDraftReady_(folder,'editorial_destination_unverified',true);
+  return {annals:plan.annals,handled:!outcome.held.length||outcome.links.length>0};
 }
 
 // A private assessment attestation has a separate domain from entry approvals and dispatches.
@@ -136,7 +334,8 @@ function annalsHistoryNarrativeReview_(state,id,chapterId,afterId){
   var chapter=state.current.chapters.find(function(c){return c.id===chapterId;});
   var after=chapter?chapter.passages.findIndex(function(p){return p.id===afterId;}):-1;
   var entryId='annal-'+id.slice(0,24);
-  if((state.ledger.ownerWithdrawnEntries||{})[entryId]===true)
+  if((state.ledger.ownerWithdrawnEntries||{})[entryId]===true||
+    (state.ledger.destinationSources||{})[id])
     throw new Error('This contribution was withdrawn from Club History');
   if(after<0||state.current.chapters.some(function(c){
     return c.passages.some(function(p){return AnnalsLivingHistory.fromEntry(p,entryId);});
@@ -213,6 +412,11 @@ function annalsHistoryNarrativeReview_(state,id,chapterId,afterId){
 
 function annalsHistoryIntakeFolder_(folder,id,state){
   if(!state.history||state.dispatched)return false;
+  var retained=(state.history.ledger.destinationSources||{})[id];
+  if(retained&&!retained.withdrawn){
+    var withdrew=annalsWithdrawDestinationSupport_(folder,id,state,retained);
+    if(state.dispatched)return withdrew;
+  }
   var current=state.history.current, entryId='annal-'+id.slice(0,24);
   var active=current.chapters.filter(function(c){return c.passages.some(function(p){return AnnalsLivingHistory.fromEntry(p,entryId);});});
   if(!active.length)return false;
@@ -234,7 +438,57 @@ function annalsHistoryIntakeFolder_(folder,id,state){
   state.dispatched=true;
   var review={operation:'standing-consent-history-revocation',
     boundLedger:Object.assign({},state.history.ledger,{chapters:projected.chapters})};
-  return annalsDispatchHistoryRevision_(folder,id,review,2,projected.chapters,2,current.revision).dispatchAccepted===true;
+  return annalsDispatchHistoryRevision_(folder,id,review,current.schemaVersion,projected.chapters,
+    current.schemaVersion,current.revision).dispatchAccepted===true;
+}
+
+function annalsWithdrawDestinationSupport_(folder,id,state,retained){
+  var source=annalsRead_(folder,'source-private.json');
+  // An unreadable record is not proof of revocation. Existing signed private
+  // correction or removal records and the standing consent registry are.
+  if(!source||source.sourceId!==id||!annalsOrdinaryMemberSource_(source))return false;
+  var correction=annalsRead_(folder,'correction-approval-private.json');
+  var removed=annalsFile_(folder,'removal-private.json')||annalsFile_(folder,'quarantine-private.json');
+  var corrected=false;
+  if(correction&&correction.publicationState==='dispatch_accepted'&&correction.entry&&
+    correction.entry.id==='annal-'+id.slice(0,24)&&annalsPrivateReceiptValid_(correction.entry,correction.receipt)){
+    var original=annalsRead_(folder,'approval-private.json');
+    if(original&&original.entry&&annalsPrivateReceiptValid_(original.entry,original.receipt)){
+      var {photo:previousPhoto,photos:previousPhotos,...priorText}=original.entry;
+      var {photo:currentPhoto,photos:currentPhotos,...correctedText}=correction.entry;
+      corrected=AnnalsProduction.serial(priorText)!==AnnalsProduction.serial(correctedText);
+    }
+  }
+  if(!removed&&!corrected&&annalsOrdinaryPublicationAllowed_(source))return false;
+  var current=state.history.current, affected=new Set(retained.scopes.map(function(s){return s.fingerprint;}));
+  var present=new Set();
+  function strip(sections){
+    return sections.flatMap(function(section){
+      var changed=false;
+      var passages=section.passages.flatMap(function(passage){
+        var sources=passage.sources.filter(function(s){
+          if(s.kind!=='attested'||!affected.has(s.fingerprint))return true;
+          present.add(s.fingerprint);
+          changed=true;
+          return false;
+        });
+        return sources.length?[Object.assign({},passage,{sources:sources})]:[];
+      });
+      return !changed?[section]:
+        passages.length?[Object.assign({},section,{passages:passages})]:[];
+    });
+  }
+  var projection={chapters:strip(current.chapters),observances:strip(current.observances),
+    christischAnnalsRetired:current.christischAnnalsRetired};
+  if(!present.size)return false;
+  var sources=Object.assign({},state.history.ledger.destinationSources,{[id]:Object.assign({},retained,{withdrawn:true})});
+  var review={operation:'withdraw-member-destination-support',destinations:annalsHistoryDestinationFields_(projection),
+    attestedOperations:retained.scopes.filter(function(s){return present.has(s.fingerprint);}).map(function(scope){
+      return Object.assign({action:'withdraw'},scope);
+    }),
+    boundLedger:Object.assign({},state.history.ledger,projection,{destinationSources:sources})};
+  state.dispatched=true;
+  return annalsDispatchHistoryRevision_(folder,id,review,3,projection.chapters,3,current.revision).dispatchAccepted===true;
 }
 
 function annalsHistoryTickReconcile_(state){
@@ -244,9 +498,26 @@ function annalsHistoryTickReconcile_(state){
   var root=annalsRoot_(),pending=annalsRead_(root,'history-pending-private.json');
   if(pending&&pending.state!=='verified_live'){
     if(pending.state!=='dispatch_accepted'||!pending.review||!pending.review.boundLedger)return;
-    if(annalsReconcileHistoryLocked_().verified!==true)return;
+    var reconciled;
+    try{reconciled=annalsReconcileHistoryLocked_();}
+    catch(ignored){/* Preserve the accepted attempt for the next verification. */}
+    if(!reconciled||reconciled.verified!==true){
+      if(pending.review.operation==='integrate-member-destinations')
+        annalsNotifyDelayedDestination_(root,pending);
+      return;
+    }
   }
   // An Annals correction or withdrawal may have already subtracted support
   // from public History. Recover an interrupted write before choosing work.
   state.history=annalsBoundMaintenanceState_(true);
+}
+
+function annalsNotifyDelayedDestination_(root,pending){
+  var name='history-delay-'+pending.document.revision+'-private.json';
+  var at=Date.parse(pending.approval.issuedAt);
+  if(!Number.isFinite(at)||Date.now()-at<=86400000||annalsFile_(root,name))return;
+  annalsWriteOnce_(root,name,{state:'unverified_after_24h',at:new Date().toISOString()});
+  try{GmailApp.sendEmail(annalsProps_().getProperty('ANNALS_OWNER_EMAIL'),'Stammtisch editorial publication still unverified',
+    'An accepted signed History or Observances update is still unverified after 24 hours. Check the existing History publisher and Pages runs. Do not repeat the dispatch.');}
+  catch(ignored){}
 }

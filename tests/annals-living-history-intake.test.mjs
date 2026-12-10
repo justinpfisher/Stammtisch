@@ -80,7 +80,8 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
   rootFiles.set('consent-registry-private.json',{schemaVersion:1,members});
   rootFiles.set('history-published-private.json',opening);
   rootFiles.set('history-context-live-private.json',{revision:opening.revision,digest:historyDigest(opening),verifiedAt:at});
-  rootFiles.set('history-bound-ledger-private.json',{schemaVersion:1,privateOpeningPacketSha256:'b'.repeat(64),chapters:opening.chapters});
+  rootFiles.set('history-bound-ledger-private.json',{schemaVersion:1,privateOpeningPacketSha256:'b'.repeat(64),chapters:opening.chapters,
+    ...(opening.schemaVersion===3?{observances:opening.observances,christischAnnalsRetired:opening.christischAnnalsRetired}:{})});
   const iterate=values=>{
     let index=0;
     return {hasNext:()=>index<values.length,next:()=>values[index++]};
@@ -238,6 +239,152 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
 }
 const passages=(document,chapter='traditions')=>document.chapters.find(c=>c.id===chapter).passages;
 const keys=document=>historyCredits(document).map(x=>x.key);
+
+const dinner='We met at the cottage before the fall gathering.';
+const lanterns='We gather for Lantern Night every December.';
+const editorialHistory=span=>({destination:'history',target:'traditions',heading:'',cadence:'',field:'excerpt',span});
+const editorialObservance=span=>({destination:'observance',target:'observance-lantern-night',
+  heading:'Lantern Night',cadence:'every December',field:'excerpt',span});
+
+function destinationFixture(){
+  const f=fixture({editOpening:opening=>Object.assign(opening,{schemaVersion:3,revision:5,
+    observances:[],christischAnnalsRetired:true})});
+  const calls={annals:0,mail:[]};
+  f.cx.annalsAutoPublishCandidate_=(id)=>{calls.annals++;return !!id;};
+  f.cx.GmailApp={sendEmail:(to,subject,body)=>calls.mail.push({to,subject,body})};
+  function draft(input,{annals=false,integrations=[],category='club_history',memberIndex=0}={}){
+    const item=f.add(memberIndex,{span:input,category,excerpt:input,narrative:null});
+    item.files.delete('approval-private.json');
+    item.files.delete('auto-live-verification-private.json');
+    f.archive.entries.length=f.archive.approvals.length=0;
+    item.raw.destinationPlan={annals,integrations};
+    assert.equal(f.assess(item).drafted,true);
+    return item;
+  }
+  const route=item=>f.cx.annalsAutoAttemptSafe_({files:item.files,getName:()=>item.id},item.id);
+  return {...f,calls,draft,route};
+}
+
+test('routed one-shot assessment preserves ordinary recipe and Assembly publication',()=>{
+  for(const category of ['cocktail','assembly']){
+    const f=destinationFixture(), item=f.draft('A fictional event was recorded in this fixture.',{annals:true,category});
+    assert.equal(f.route(item),true);
+    assert.equal(f.calls.annals,1);
+    assert.equal(f.events.length,0);
+    const [request]=f.providerRequests;
+    assert.equal(request.model,f.cx.AnnalsProduction.MODEL);
+    assert.equal(request.max_output_tokens,4000);
+    assert.ok(request.text.format.schema.required.includes('destinationPlan'));
+    assert.equal(JSON.parse(f.props.ANNALS_BUDGET_LEDGER).reservedCents,10);
+  }
+});
+
+test('a privately archived contribution reaches a terminal receipt without any dispatch or hold notice',()=>{
+  const f=destinationFixture(), item=f.draft('A private note for the fixture.');
+  assert.equal(f.route(item),true);
+  assert.equal(f.route(item),true);
+  assert.equal(item.files.get('destination-disposition-private.json').state,'archived_only');
+  assert.deepEqual(f.calls,{annals:0,mail:[]});
+  assert.equal(f.events.length,0);
+  assert.equal(f.providerRequests.length,1);
+});
+
+for(const [name,input,integrations] of [
+  ['History only',dinner,[editorialHistory(dinner)]],
+  ['Observances only',lanterns,[editorialObservance(lanterns)]],
+  ['both editorial destinations',dinner+' '+lanterns,[editorialHistory(dinner),editorialObservance(lanterns)]]
+]){
+  test(name+' uses the existing signer, sends only live links and never requires an Annals card',()=>{
+    const f=destinationFixture(), item=f.draft(input,{integrations});
+    assert.equal(f.route(item),true);
+    assert.equal(f.route(item),true);
+    assert.equal(f.events.length,1);
+    assert.equal(f.calls.annals,0);
+    assert.equal(f.calls.mail.length,0);
+    const {document,approval}=f.events[0].client_payload;
+    assert.equal(approval.attestations.length,integrations.length);
+    assert.ok(approval.attestations.every(s=>s.action==='integrate'));
+    assert.doesNotMatch(JSON.stringify({document,approval}),/member0@example\.test|sourceId|We met at|We gather/);
+    assert.ok(!renderHistory(document).includes(approval.attestations[0].fingerprint));
+    f.serveNext();
+    f.tick();
+    assert.equal(f.route(item),true);
+    assert.equal(f.route(item),true);
+    assert.equal(f.events.length,1);
+    assert.equal(f.providerRequests.length,1);
+    assert.equal(f.calls.annals,0);
+    assert.equal(f.calls.mail.length,1);
+    const receipt=item.files.get('destination-disposition-private.json');
+    assert.equal(receipt.links.length,integrations.length);
+    assert.deepEqual(receipt.held,[]);
+    assert.ok(receipt.links.every(link=>link.startsWith('https://stammtischbrewery.com/history.html#')));
+  });
+}
+
+test('a private-source withdrawal reconciles both destinations and leaves other chapters intact',()=>{
+  const f=destinationFixture(), item=f.draft(dinner+' '+lanterns,
+    {integrations:[editorialHistory(dinner),editorialObservance(lanterns)]});
+  f.route(item);
+  f.serveNext();
+  f.tick();
+  f.route(item);
+  item.member.autoPublication.status='revoked';
+  f.tick();
+  assert.equal(f.events.length,2);
+  assert.ok(f.events[1].client_payload.approval.attestations.every(a=>a.action==='withdraw'));
+  assert.deepEqual(plain(f.signed().chapters),plain(f.opening.chapters));
+  assert.deepEqual(plain(f.signed().observances),[]);
+  f.serveNext();
+  f.tick();
+  f.tick();
+  assert.equal(f.events.length,2);
+  assert.equal(f.providerRequests.length,1);
+  assert.equal(f.calls.mail.length,1);
+});
+
+test('independent corroboration shares a passage and survives the first source withdrawal',()=>{
+  const f=destinationFixture();
+  const first=f.draft(dinner,{integrations:[editorialHistory(dinner)]});
+  f.route(first);
+  const firstPassage=passages(f.signed()).at(-1);
+  f.serveNext();
+  f.tick();
+  f.route(first);
+  const second=f.draft(dinner,{integrations:[editorialHistory(dinner)],memberIndex:1});
+  f.route(second);
+  assert.equal(passages(f.signed()).length,2);
+  assert.equal(passages(f.signed()).at(-1).id,firstPassage.id);
+  assert.equal(passages(f.signed()).at(-1).sources.length,2);
+  f.serveNext();
+  f.tick();
+  f.route(second);
+  first.member.autoPublication.status='revoked';
+  f.tick();
+  assert.equal(f.events.length,3);
+  const supported=passages(f.signed()).at(-1);
+  assert.equal(supported.id,firstPassage.id);
+  assert.equal(supported.text,firstPassage.text);
+  assert.equal(supported.sources.length,1);
+  assert.notEqual(supported.sources[0].fingerprint,firstPassage.sources[0].fingerprint);
+  f.serveNext();
+  f.tick();
+  assert.equal(f.events.length,3);
+});
+
+test('unrelated private assessments and unsupported proposals never authorize editorial prose',()=>{
+  for(const scenario of ['altered plan','unsupported inference','revoked rights','changed heading']){
+    const f=destinationFixture();
+    const op=scenario==='changed heading'?{...editorialObservance(lanterns),heading:'A different group'}:editorialHistory(dinner);
+    const item=f.draft(scenario==='unsupported inference'?'We played a song at the gathering.':scenario==='changed heading'?lanterns:dinner,
+      {integrations:[op]});
+    if(scenario==='altered plan')item.files.get('draft-private.json').destinationPlan.annals=true;
+    if(scenario==='revoked rights')item.member.autoPublication.status='revoked';
+    assert.equal(f.route(item),false);
+    assert.equal(f.events.length,0);
+    assert.equal(f.calls.annals,0);
+    assert.equal(f.calls.mail.length,0);
+  }
+});
 
 test('one mocked assessment proposes composed copy without raising model, token or request limits',()=>{
   const f=fixture(), core=f.cx.AnnalsProduction, item=f.add(0);

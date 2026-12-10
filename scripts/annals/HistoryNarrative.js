@@ -47,6 +47,24 @@ function copy(value,limit,names,spans){
   return value;
 }
 
+// Only this explicit, lossless voice change is automatic. Free paraphrase
+// remains a proposal for the existing exception review.
+function automaticSentence(span,isSensitive){
+  const verbs={met:'met',gathered:'gathered',assembled:'assembled',went:'went',held:'held',
+    celebrated:'celebrated',exchanged:'exchanged',served:'served',shared:'shared',
+    continued:'continued',chose:'chose',visited:'visited',used:'used',could:'could',
+    would:'would',had:'had',were:'was',meet:'meets',gather:'gathers',assemble:'assembles',
+    exchange:'exchanges',celebrate:'celebrates',hold:'holds',serve:'serves',share:'shares',
+    use:'uses',have:'has'};
+  const sentence=/^We ([a-z]+) (.{12,360}\.)$/.exec(span);
+  if(!sentence||!Object.hasOwn(verbs,sentence[1])||
+    /[.!?][ \t]+|[;:"“”]|\b(?:first|last|only|never|always)\b/i.test(sentence[2]))return null;
+  const answer='In one account, the company '+verbs[sentence[1]]+' '+sentence[2];
+  try{
+    return !isSensitive(answer)?copy(answer,450,MEMBER_ALIASES.map(words),[]):null;
+  }catch{return null;}
+}
+
 function generationContext(edition,historyDigest,isSensitive,maxLength){
   const names=MEMBER_ALIASES.map(words), chapterDigests={}, chapterContinuity=[];
   function safe(value,limit){
@@ -195,11 +213,12 @@ function stageHistoryNarrative({current,proposal,evidence,reviewedDigest},histor
     const opening=proposal.mode==='opening';
     if(opening)requireStage(proposal.chapter===null&&proposal.sections.length===CHAPTER_IDS.length&&
       proposal.sections.every((section,i)=>section?.id===CHAPTER_IDS[i]));
-    else requireStage(proposal.mode==='revision'&&current.schemaVersion===2&&proposal.sections.length===1&&
+    else requireStage(proposal.mode==='revision'&&[2,3].includes(current.schemaVersion)&&proposal.sections.length===1&&
       proposal.sections[0]?.id===proposal.chapter&&current.chapters.some(c=>c.id===proposal.chapter));
     const composed=proposal.sections.map(section=>stageChapter(section,claims,names,spans,historyDigest));
     const chapters=opening?composed:current.chapters.map(chapter=>chapter.id===proposal.chapter?composed[0]:chapter);
-    if(validate)validate({schemaVersion:2,revision:current.revision+1,updatedAt:new Date(0).toISOString(),chapters});
+    if(validate)validate({...(opening ? {schemaVersion:2} : current),
+      revision:current.revision+1,updatedAt:new Date(0).toISOString(),chapters});
     return {status:'staged',chapters};
   }catch{
     return {status:'held',chapters:current.chapters};
@@ -222,7 +241,7 @@ function rebindPhotoOnlyCorrection(passage,entry,receipt,digest){
   return {...passage,sources:[{...source,digest:receipt.contentSha256}]};
 }
 
-return Object.freeze({MEMBER_ALIASES,generationContext,bindGeneration,
+return Object.freeze({MEMBER_ALIASES,generationContext,bindGeneration,automaticSentence,
   narrativeReviewDigest,stageHistoryNarrative,rebindPhotoOnlyCorrection});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistoryNarrative;

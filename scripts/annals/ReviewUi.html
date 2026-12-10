@@ -94,6 +94,13 @@ body{font:17px/1.5 system-ui;background:#f7f3e8;color:#193d32;margin:0 auto;padd
 <label><input id="confirmHistoryEditorial" type="checkbox">Publish this exact signed revision.</label>
 <button id="publishHistoryEditorial" disabled>Publish the editorial refresh</button>
 </fieldset>
+<fieldset><legend>Club Observances release</legend>
+<label>Stage<select id="clubObservancesStage"><option value="opening">Publish Club Observances and the History addition</option><option value="retire">Retire the two replaced Annals cards</option></select></label>
+<button id="previewClubObservances">Check the exact stage and current rights</button>
+<pre id="clubObservancesPreview"></pre>
+<label><input id="confirmClubObservances" type="checkbox">Publish this exact signed stage.</label>
+<button id="publishClubObservances" disabled>Publish the checked stage</button>
+</fieldset>
 <fieldset><legend>Maintain published Club History</legend>
 <button id="loadHistoryMaintenance">Load the current History passages</button>
 <label>Passage<select id="historyMaintenanceTarget"></select></label>
@@ -421,6 +428,32 @@ el('reconcileHistoryMaintenance').onclick=()=>act(async()=>{
   const result=await call('annalsReconcileHistory',nonce);
   say(result.verified?'Verified Club History revision '+result.revision+' on the live site.':'The signed History change is not verified live yet. Do not retry.');
 });
+let clubObservances=null;
+function clearClubObservances(){
+  clubObservances=null;
+  el('confirmClubObservances').checked=false;
+  el('publishClubObservances').disabled=true;
+  el('clubObservancesPreview').textContent='';
+}
+el('clubObservancesStage').onchange=clearClubObservances;
+el('previewClubObservances').onclick=()=>act(async()=>{
+  clearClubObservances();
+  const selected=val('clubObservancesStage');
+  const retire=selected==='retire';
+  const preview=await call('annalsPreviewClubObservances',nonce,retire);
+  if(val('clubObservancesStage')!==selected)return;
+  clubObservances={retire,digest:preview.previewDigest};
+  el('clubObservancesPreview').textContent=JSON.stringify(preview.stage,null,2);
+  el('publishClubObservances').disabled=false;
+  say('Checked the approved public copy, current signed predecessors and both retained sources.');
+});
+el('publishClubObservances').onclick=()=>act(async()=>{
+  if(!clubObservances||!el('confirmClubObservances').checked)throw new Error('Check the exact stage first.');
+  const stage=clubObservances;
+  clearClubObservances();
+  const result=await call('annalsPublishClubObservances',nonce,stage.retire,stage.digest,true);
+  say(result.dispatchAccepted?'Signed stage accepted for publication. Verify the live result before continuing.':'Resolve the saved dispatch status before any further action.');
+});
 let boundEdition=null,boundReview=null,boundTargets=[];
 function resetBoundReview(){
   boundReview=null;el('historyMaintenancePreview').textContent='';
@@ -450,7 +483,8 @@ el('prepareHistoryMaintenance').onclick=()=>act(async()=>{
   boundReview=await call('annalsPrepareHistoryMaintenance',nonce,boundEdition.digest,selected.chapterId,selected.passageId,
     val('historyMaintenanceAction'),val('historyMaintenanceCopy'),val('historyMaintenanceEvidence'),current?.id||null);
   el('historyMaintenancePreview').textContent=JSON.stringify(boundReview.claims?
-    {chapter:boundReview.chapters.find(c=>c.id===selected.chapterId),privateClaims:boundReview.claims}:boundReview.chapters,null,2);
+    {chapter:boundReview.chapters.find(c=>c.id===selected.chapterId),privateClaims:boundReview.claims}:
+    boundReview.observances?{chapters:boundReview.chapters,observances:boundReview.observances}:boundReview.chapters,null,2);
   el('publishHistoryMaintenance').disabled=false;
 });
 el('publishHistoryMaintenance').onclick=()=>act(async()=>{

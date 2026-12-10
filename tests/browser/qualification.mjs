@@ -516,6 +516,41 @@ try{
         assert.equal(await page.locator('.history-chapter h2').count(),4);
         assert.ok(parseFloat(await page.locator('section p').first().evaluate(e=>getComputedStyle(e).fontSize))>=16);
       });
+      await check(browser,profile,'Club Observances reflows and keeps native keyboard navigation',async page=>{
+        const edition={...history,schemaVersion:3,christischAnnalsRetired:false,
+          observances:[{id:'christisch',heading:'Christisch',cadence:'December',passages:[
+            {id:'fixture',text:'A fictional paragraph for the browser fixture.',sources:[{kind:'attested',fingerprint:'a'.repeat(64)}]}
+          ]}]};
+        await page.route('**/history.html',route=>route.fulfill({
+          contentType:'text/html; charset=utf-8',body:renderHistory(edition)}));
+        const widths=profile.name==='desktop-chromium'?[1280]:[320,390];
+        for(const width of widths){
+          await page.setViewportSize({width,height:740});
+          await page.goto(origin+'/history.html');
+          assert.equal(await page.getByRole('heading',{level:1}).innerText(),'Club Observances');
+          if(width<600){
+            await page.locator('.mobile-site-navigation summary').click();
+            assert.equal(await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Club Observances'}).isVisible(),true);
+            await noOverflow(page);
+            await page.locator('.mobile-site-navigation summary').click();
+          }else{
+            assert.equal(await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Club Observances'}).isVisible(),true);
+          }
+          const jump=page.getByRole('link',{name:'Jump to Club History'});
+          await jump.focus();
+          await page.keyboard.press('Enter');
+          await page.waitForURL('**/history.html#club-history');
+          assert.equal(await page.locator(':focus').getAttribute('id'),'club-history');
+          const disclosure=page.locator('.history-notes');
+          assert.equal(await disclosure.getAttribute('open'),null);
+          await disclosure.locator('summary').focus();
+          await page.keyboard.press('Enter');
+          assert.notEqual(await disclosure.getAttribute('open'),null);
+          assert.equal(await page.locator('#chapter-traditions').count(),1);
+          assert.equal(await page.locator('.history-members img').count(),6);
+          await noOverflow(page);
+        }
+      });
       await check(browser,profile,'dark preference retains readable euphemism and layout',async page=>{
         await page.goto(origin+'/annals.html');await noOverflow(page);
         assert.match(await page.locator('#offline-browser-quote').innerText(),/\[EXPLETIVE\]/);

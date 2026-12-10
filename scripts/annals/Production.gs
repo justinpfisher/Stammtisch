@@ -886,8 +886,11 @@ function annalsResumeConsentedDrafts_(limit) {
       try {if(source.rulesAuthorityVersion===2 ? annalsProcessRuleRequest_(id) : annalsPrepareRuleDraftCore_(id))done++;}catch(ignored){}
       continue;
     }
-    if (annalsFile_(folder, 'draft-private.json')) {
-      var dispatched = annalsAutoAttemptSafe_(folder, id);
+    var savedDraft;
+    try{savedDraft=annalsRead_(folder,'draft-private.json');}
+    catch(ignored){try{annalsNotifyDraftReady_(folder,'drafting_interrupted');}catch(ignoredAgain){}continue;}
+    if (savedDraft) {
+      var dispatched = annalsAutoAttemptSafe_(folder, id, savedDraft, source);
       if (!dispatched) {
         var ownerNotice = annalsFile_(folder, 'draft-notice-private.json');
         if (ownerNotice && annalsFile_(folder, 'contributor-hold-notice-private.json')) continue;
@@ -1399,7 +1402,11 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
     }
     var historyContext=intakeLockHeld===true&&preparedHistoryContext&&source.sourceId===id&&
       annalsOrdinaryPublicationAllowed_(source)?preparedHistoryContext:null;
-    var requestBody=JSON.stringify(AnnalsProduction.request(text,images,historyContext&&historyContext.reference));
+    var destinationContext=historyContext&&historyContext.destinationContext;
+    var requestBody=JSON.stringify(AnnalsProduction.request(text,images,historyContext&&historyContext.reference,
+      destinationContext&&destinationContext.observances.map(function(o){
+        return {id:o.id,heading:o.heading,cadence:o.cadence};
+      })));
     var month = Utilities.formatDate(new Date(), 'America/Toronto', 'yyyy-MM');
     var ledger = AnnalsProduction.reserve(JSON.parse(p.getProperty('ANNALS_BUDGET_LEDGER') || 'null'), month);
     p.setProperty('ANNALS_BUDGET_LEDGER', JSON.stringify(ledger)); // before any network request
@@ -1407,8 +1414,10 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
       at: new Date().toISOString(), owner: intakeLockHeld === true ? annalsServiceOwner_() : annalsOwner_(), model: AnnalsProduction.MODEL,
       processingConsent: true, submittedText: text, selectedNames: selectedNames, imageInputCount: images.length };
     if(historyContext){
-      attempt.historyContext=historyContext;
+      attempt.historyContext={revision:historyContext.revision,chapterDigests:historyContext.chapterDigests,
+        reference:historyContext.reference};
       attempt.historyRequestSha256=annalsHash_(requestBody);
+      if(destinationContext)attempt.destinationContext=destinationContext;
     }
     annalsWriteOnce_(f, 'ai-attempt-private.json', attempt);
     var response;
@@ -1443,7 +1452,7 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
         receivedAt: new Date().toISOString(), httpStatus: status,
         model: AnnalsProduction.MODEL, responseText: responseText
       };
-      try { candidate=AnnalsProduction.response(JSON.parse(responseText),images.length>0); }
+      try { candidate=AnnalsProduction.response(JSON.parse(responseText),images.length>0,!!destinationContext); }
       catch(ignored) { /* Archive the exact response before reporting the hold. */ }
       if(candidate&&candidate.historyNarrative){
         var signature=null;
@@ -1453,6 +1462,12 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
         }catch(ignored){ /* A missing private proof holds only the proposed History. */ }
         if(signature)evidence.historyAssessmentSignature=signature;
         else delete candidate.historyNarrative;
+      }
+      if(candidate&&destinationContext){
+        var routeProof=typeof annalsDestinationAssessmentSignature_==='function'&&
+          annalsDestinationAssessmentSignature_(id,source,attempt,responseText,candidate.destinationPlan);
+        if(routeProof)evidence.destinationAssessmentSignature=routeProof;
+        else candidate=null;
       }
       annalsWriteOnce_(f, 'ai-response-private.json', evidence);
     } catch (e) {
@@ -1473,6 +1488,7 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
   return intakeLockHeld === true ? process() : annalsLocked_(process);
 }
 function annalsProcessConsentedText_(id,historyContext) {
+  if(historyContext&&historyContext.destinationsUnavailable)return false;
   var folder = annalsFolder_(id);
   if (annalsFile_(folder, 'quarantine-private.json')) return false;
   var source = annalsRead_(folder, 'source-private.json');
@@ -1528,7 +1544,7 @@ function annalsNotifyContributorHeld_(folder,noticeKind) {
     JSON.stringify({state:delivery,at:new Date().toISOString()}));
   return delivery==='sent';
 }
-function annalsNotifyDraftReady_(folder,preDraftReason) {
+function annalsNotifyDraftReady_(folder,preDraftReason,ownerOnly) {
   if (annalsFile_(folder,'draft-notice-private.json'))return false;
   var p=annalsProps_(),reviewUrl=p.getProperty('ANNALS_REVIEW_URL');
   if (!reviewUrl||!/^https:\/\/script\.google\.com\/macros\/s\//.test(reviewUrl))
@@ -1544,6 +1560,7 @@ function annalsNotifyDraftReady_(folder,preDraftReason) {
     incomplete_ai_attempt:'a previously reserved AI attempt has no completed usable draft',
     standing_permission_missing:'a current standing permission is missing or revoked',
     private_source_review:'the text cannot safely proceed to automatic drafting',
+    editorial_destination_unverified:'one proposed History or Observances destination needs source comparison',
     image_or_source_review:'the text requires an image or missing original-source detail',
     sender_unverified:'the sender could not be authenticated',
     drafting_interrupted:'the draft did not complete, or a private processing limit was reached'
@@ -1565,7 +1582,7 @@ function annalsNotifyDraftReady_(folder,preDraftReason) {
   annalsFile_(folder,'draft-notice-private.json').setContent(
     JSON.stringify({state:delivery,at:new Date().toISOString(),reason:reason}));
   // Independent once-only status for the contributor, not a publishing receipt.
-  try { annalsNotifyContributorHeld_(folder); } catch (ignored) {}
+  if(!ownerOnly){try { annalsNotifyContributorHeld_(folder); } catch (ignored) {}}
   return delivery==='sent';
 }
 function annalsSafeTextForAutoAi_(text) {
@@ -1872,8 +1889,19 @@ function annalsApproveRemoval(nonce, id, expectedHash, reason, confirmed) {
 /** A malformed single draft must never stop the rest of the private intake.
  * Never retry any attempted dispatch or provider request after uncertainty.
  */
-function annalsAutoAttemptSafe_(folder, id) {
-  try { return annalsAutoPublishCandidate_(id); }
+function annalsAutoAttemptSafe_(folder, id, draft, source) {
+  try {
+    draft=draft||annalsRead_(folder,'draft-private.json');
+    if(draft&&draft.destinationPlan!==undefined){
+      source=source||annalsRead_(folder,'source-private.json');
+      if(typeof annalsRouteDestinations_!=='function')return false;
+      const route=annalsRouteDestinations_(folder,id,source,draft);
+      if(!route.annals)return route.handled;
+      if(!route.handled&&draft.destinationPlan.integrations.length)
+        annalsNotifyDraftReady_(folder,'editorial_destination_unverified',true);
+    }
+    return annalsAutoPublishCandidate_(id,false,{draft:draft,source:source});
+  }
   catch (ignored) {
     try {
       if (!annalsFile_(folder, 'auto-decision-private.json') && !annalsFile_(folder, 'approval-private.json')) {
@@ -1889,7 +1917,7 @@ function annalsAutoAttemptSafe_(folder, id) {
  * server-side decision, guarded by private consent evidence and an exact
  * deterministic source-grounding check. Only eligible text is signed.
  */
-function annalsAutoPublishCandidate_(id, allowHeldRecovery) {
+function annalsAutoPublishCandidate_(id, allowHeldRecovery, prepared) {
   var p = annalsProps_();
   if (p.getProperty('ANNALS_AUTO_PUBLICATION_ENABLED') !== 'true') return false;
   if (p.getProperty('ANNALS_GITHUB_REPOSITORY') !== 'justinpfisher/Stammtisch' ||
@@ -1932,7 +1960,8 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery) {
     annalsFile_(folder, 'approval-private.json').setContent(JSON.stringify(previous));
     return resumed;
   }
-  var source = annalsRead_(folder, 'source-private.json'), draft = annalsRead_(folder, 'draft-private.json');
+  var source = prepared&&prepared.source||annalsRead_(folder, 'source-private.json'),
+    draft = prepared&&prepared.draft||annalsRead_(folder, 'draft-private.json');
   var priorDecision = annalsRead_(folder, 'auto-decision-private.json');
   var recoveryAttempt = annalsRead_(folder, 'reassessment-attempt-private.json');
   var resumableEligible = priorDecision && priorDecision.state === 'eligible' &&
@@ -1948,6 +1977,7 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery) {
   if (!source || !draft || !annalsOrdinaryPublicationAllowed_(source) ||
     source.source.sourceTruncated || source.source.subjectTruncated || source.source.excerptTruncated ||
       Date.parse(source.source.receivedAt) < Date.parse(p.getProperty('ANNALS_ACTIVATED_AT'))) return false;
+  if(draft.destinationPlan!==undefined&&(!prepared||draft.destinationPlan.annals!==true))return false;
   var speakerPermission = draft.category === 'quotation' ?
     annalsQuoteSpeakerPermission_(source,draft) : null;
   var originalDecision = AnnalsAuto.propose(source, draft, id, speakerPermission), derivative = null;
@@ -2502,7 +2532,7 @@ function annalsRecoverCapturedTextDraft(nonce, id, confirmed) {
         !Number.isFinite(Date.parse(source.source.receivedAt)) ||
         !Number.isFinite(Date.parse(annalsProps_().getProperty('ANNALS_ACTIVATED_AT'))) ||
         Date.parse(source.source.receivedAt) < Date.parse(annalsProps_().getProperty('ANNALS_ACTIVATED_AT')) ||
-        !attempt || attempt.model !== AnnalsProduction.MODEL || attempt.processingConsent !== true ||
+        !attempt || attempt.destinationContext || attempt.model !== AnnalsProduction.MODEL || attempt.processingConsent !== true ||
         !Array.isArray(attempt.selectedNames) || attempt.selectedNames.length ||
         attempt.imageInputCount !== undefined && attempt.imageInputCount !== 0 ||
         attempt.submittedText !== annalsAiSourceText_(source) || !outcome || outcome.reason !== 'invalid_response' ||
