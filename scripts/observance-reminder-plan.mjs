@@ -26,7 +26,8 @@ export function reminderPlan(now, calendar, catchUp = false) {
     const text = occurrence.displayDate+' · '+occurrence.timeLabel+'.'+(event.extra?' '+event.extra:'');
     return reminderSchedule(event.id, occurrence)
       .filter(slot => time >= slot.opens && time < slot.closes)
-      .map(slot => ({...slot, starts: occurrence.start, title: event.title, anchor: event.anchor, text}));
+      .map(slot => ({...slot, starts: occurrence.start, title: event.title, anchor: event.anchor, text,
+        ...(event.id==='assembly'?{calendarFile:assemblyCalendar}:{})}));
   });
 }
 

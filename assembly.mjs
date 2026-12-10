@@ -25,7 +25,8 @@ async function mountAssembly() {
     const time = document.createElement('time');
     time.dateTime = new Date(target).toISOString();
     time.textContent = assembly.displayDate+(date.hasAttribute('data-assembly-with-time') ? ' · '+assembly.timeLabel : '');
-    date.replaceChildren(time);
+    const link = date.querySelector('a');
+    if (link) link.replaceChildren(time);
   }
   const time = document.querySelector('[data-assembly-time]');
   if (time) time.textContent = 'Assembly begins at '+assembly.timeLabel;

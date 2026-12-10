@@ -126,7 +126,7 @@ def deliver(events, ledger, app_id, audience, create, check_public, clock):
             continue
         if not event["opens"] <= clock() < min(event["closes"], event["starts"]):
             continue
-        check_public(event["anchor"])
+        check_public(event)
         key = str(uuid.uuid4())
         slots[slot] = {"key": key, "result": "reserved_no_retry",
                        "reservedAt": dt.datetime.now(dt.timezone.utc).isoformat()}
@@ -147,11 +147,28 @@ def deliver(events, ledger, app_id, audience, create, check_public, clock):
         print("Provider accepted Club reminder slot " + slot + ".")
 
 
-def check_public(anchor):
-    with urlopen(SITE, timeout=15) as response:
-        rendered = response.read(300000).decode("utf-8")
-    if 'id="' + anchor + '"' not in rendered:
+def public_read(url, maximum):
+    with urlopen(url, timeout=15) as response:
+        if response.geturl() != url:
+            raise ValueError("Unexpected public redirect")
+        value = response.read(maximum + 1)
+    if len(value) > maximum:
+        raise ValueError("Public reminder source exceeded its bound")
+    return value
+
+
+def check_public(event):
+    rendered = public_read(SITE, 300000).decode("utf-8")
+    if 'id="' + event["anchor"] + '"' not in rendered:
         raise ValueError("The destination is absent from the public site")
+    asset = event.get("calendarFile", "observance-schedule.mjs")
+    if event["anchor"] == "assembly-observance" and not re.fullmatch(r"assembly-20[0-9]{2}\.ics", asset):
+        raise ValueError("Unknown Assembly calendar source")
+    if event["anchor"] == "christisch" and asset != "observance-schedule.mjs":
+        raise ValueError("Unknown Christisch calendar source")
+    deployed = public_read(SITE.rsplit("/", 1)[0] + "/" + asset, 30000)
+    if deployed.replace(b"\r\n", b"\n") != (ROOT / asset).read_bytes().replace(b"\r\n", b"\n"):
+        raise ValueError("The live calendar does not match the reminder schedule")
 
 
 def main():

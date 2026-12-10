@@ -6,6 +6,7 @@ import json
 import pathlib
 import unittest
 import uuid
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("observance_test_reminders",
     pathlib.Path(__file__).resolve().parents[1] / "scripts/observance-reminders.py")
@@ -87,6 +88,13 @@ class ReminderContract(unittest.TestCase):
             self.deliver()
         self.assertEqual(len(self.posts), 1)
         self.assertEqual(self.issue.state[self.event["id"]]["result"], "reserved_no_retry")
+
+    def test_stale_pages_calendar_does_not_reserve_or_send(self):
+        with patch.object(reminders, "public_read", side_effect=[b'<section id="christisch">', b"stale"]), self.assertRaises(ValueError):
+            reminders.deliver([self.event], self.issue, self.app, self.audience(),
+                              self.accepted, reminders.check_public, lambda: 2000)
+        self.assertIsNone(self.issue.state)
+        self.assertEqual(self.posts, [])
 
     def test_closed_window_writes_and_sends_nothing(self):
         self.deliver(clock=lambda: 4000)
