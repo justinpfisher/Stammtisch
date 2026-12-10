@@ -592,6 +592,7 @@ try{
         }
         await page.clock.setFixedTime(new Date('2027-01-16T15:00:00Z'));
         await page.goto(origin+'/history.html#christisch');
+        await page.reload();
         await page.locator('#christisch .observance-next time').waitFor({state:'visible'});
         assert.deepEqual(await page.locator('.club-observance').evaluateAll(cards=>cards.map(card=>card.id)),
           ['assembly-observance','monthly-observance','christisch','celebration-of-life-observance']);
