@@ -195,7 +195,7 @@ function stageHistoryNarrative({current,proposal,evidence,reviewedDigest},histor
     const opening=proposal.mode==='opening';
     if(opening)requireStage(proposal.chapter===null&&proposal.sections.length===CHAPTER_IDS.length&&
       proposal.sections.every((section,i)=>section?.id===CHAPTER_IDS[i]));
-    else requireStage(proposal.mode==='revision'&&current.schemaVersion===2&&proposal.sections.length===1&&
+    else requireStage(proposal.mode==='revision'&&[2,3].includes(current.schemaVersion)&&proposal.sections.length===1&&
       proposal.sections[0]?.id===proposal.chapter&&current.chapters.some(c=>c.id===proposal.chapter));
     const composed=proposal.sections.map(section=>stageChapter(section,claims,names,spans,historyDigest));
     const chapters=opening?composed:current.chapters.map(chapter=>chapter.id===proposal.chapter?composed[0]:chapter);

@@ -234,7 +234,8 @@ function annalsHistoryIntakeFolder_(folder,id,state){
   state.dispatched=true;
   var review={operation:'standing-consent-history-revocation',
     boundLedger:Object.assign({},state.history.ledger,{chapters:projected.chapters})};
-  return annalsDispatchHistoryRevision_(folder,id,review,2,projected.chapters,2,current.revision).dispatchAccepted===true;
+  return annalsDispatchHistoryRevision_(folder,id,review,current.schemaVersion,projected.chapters,
+    current.schemaVersion,current.revision).dispatchAccepted===true;
 }
 
 function annalsHistoryTickReconcile_(state){
