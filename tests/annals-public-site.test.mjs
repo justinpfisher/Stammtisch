@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildPublishedAnnals, contentDigest, validatePublicTextEntry } from '../scripts/annals/ApprovedRenderer.mjs';
 import { recipeIntroduction, editorialHtml, EDITORIAL_NOTICE } from '../scripts/annals/EditorialDisplay.mjs';
+import History from '../scripts/annals/HistoryCore.js';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 
 test('Annals archive is discoverable and matches the approved public index', () => {
   const data = JSON.parse(read('../data/annals-approved.json'));
+  const history = JSON.parse(read('../data/club-history.json'));
   const annals = read('../annals.html');
   assert.equal(data.schemaVersion, 1);
   assert.ok(Array.isArray(data.entries));
@@ -23,7 +25,10 @@ test('Annals archive is discoverable and matches the approved public index', () 
     assert.equal(approval.consents.publication, true);
   }
   const renderedIds = [...annals.matchAll(/<article class="annal-entry[^"\n]*" id="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(renderedIds.sort(), data.entries.map(entry => entry.id).sort());
+  const retired = history.christischAnnalsRetired ? Object.keys(History.christischArchive) : [];
+  const visible = data.entries.filter(entry=>!retired.includes(entry.id));
+  assert.deepEqual(renderedIds.sort(), visible.map(entry => entry.id).sort());
+  for (const id of retired) assert.ok(annals.includes('<p id="'+id+'">'));
   assert.match(annals, /The Annals of Stammtisch/);
   assert.match(annals, /Members only\./);
   assert.match(annals, /Members: contribute/);
@@ -33,12 +38,12 @@ test('Annals archive is discoverable and matches the approved public index', () 
   assert.match(annals, /authenticated members may propose changes by email/);
   assert.doesNotMatch(annals, /from all quarters|Contribute to the Annals|Stories and memories welcome by email/);
   assert.match(annals, /authenticated Club member address/);
-  if (data.entries.length === 0) {
+  if (visible.length === 0 && !retired.length) {
     assert.match(annals, /The record awaits an approved contribution/);
     assert.doesNotMatch(annals, /class="annal-collections"|class="annal-collection"/);
   } else {
     assert.doesNotMatch(annals, /The record awaits an approved contribution/);
-    for (const category of new Set(data.entries.map(entry => entry.category))) {
+    for (const category of new Set(visible.map(entry => entry.category))) {
       assert.ok(annals.includes('id="collection-' + category.replaceAll('_', '-') + '"'));
     }
   }

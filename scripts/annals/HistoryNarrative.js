@@ -199,7 +199,8 @@ function stageHistoryNarrative({current,proposal,evidence,reviewedDigest},histor
       proposal.sections[0]?.id===proposal.chapter&&current.chapters.some(c=>c.id===proposal.chapter));
     const composed=proposal.sections.map(section=>stageChapter(section,claims,names,spans,historyDigest));
     const chapters=opening?composed:current.chapters.map(chapter=>chapter.id===proposal.chapter?composed[0]:chapter);
-    if(validate)validate({schemaVersion:2,revision:current.revision+1,updatedAt:new Date(0).toISOString(),chapters});
+    if(validate)validate({...(opening ? {schemaVersion:2} : current),
+      revision:current.revision+1,updatedAt:new Date(0).toISOString(),chapters});
     return {status:'staged',chapters};
   }catch{
     return {status:'held',chapters:current.chapters};

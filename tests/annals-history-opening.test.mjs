@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { applyHistoryRevision, emptyHistory, historyDigest, renderHistory } from '../scripts/annals/HistoryPublisher.mjs';
 import { historyBacklinks, subtractStaleHistory } from '../scripts/annals/BoundHistory.mjs';
 import History from '../scripts/annals/HistoryCore.js';
+import { contentDigest } from '../scripts/annals/ApprovedRenderer.mjs';
 
 const modules=['PilotCore.js','ProductionCore.js','AutoCore.js','Production.gs','HistoryProduction.gs']
   .map(name=>[name,readFileSync(new URL('../scripts/annals/'+name,import.meta.url),'utf8')]);
@@ -94,10 +95,8 @@ const fixture=(options={})=>{
 };
 
 function observancesFixture(){
-  const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8');
-  const predecessor=JSON.parse(read('data/club-history.json'));
+  const predecessor=JSON.parse(readFileSync(new URL('./fixtures/club-history-revision-3.json',import.meta.url),'utf8'));
   const f=fixture({currentHistory:predecessor}), folders=new Map(), publicKey='fictional Annals public approval for Observances';
-  const archive=JSON.parse(read('data/annals-approved.json'));
   const publicRecords={schemaVersion:1,entries:[],approvals:[]};
   f.props.ANNALS_PUBLISH_SIGNING_KEY=publicKey;
   f.store.set('history-published-private.json',predecessor);
@@ -106,9 +105,11 @@ function observancesFixture(){
   });
   const join=(key,payload)=>createHmac('sha256',key).update(serial(payload)).digest('hex');
   for(const entryId of Object.keys(History.christischArchive)){
-    const entry=archive.entries.find(e=>e.id===entryId);
-    const original=archive.approvals.find(a=>a.entryId===entryId);
-    const {signature,...proof}=original;
+    const entry={id:entryId,category:'club_history',title:'Fictional Christisch account',
+      summary:'Fictional evidence for the owner release test.',year:2026,dateLabel:'',sortDate:'',credit:'anonymous',
+      quoteVerbatim:'',recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]}};
+    const proof={entryId,approvedAt:at,contentSha256:contentDigest(entry),mode:'standing-consent-text-v1',
+      consents:{publication:true,quotePublication:false,recipeVerified:false,namedAttribution:false,photoPublication:false}};
     const approval={...proof,signature:join(publicKey,{entry,approval:proof})};
     const {mode,...fields}=proof;
     const unsigned={...fields,reviewedBy:'standing-consent-automation-v1'};
@@ -132,12 +133,14 @@ function observancesFixture(){
     let available=!!match;
     return {hasNext:()=>available,next:()=>{available=false;return match[1];}};
   }};
-  f.c.AnnalsHistory=History;
+  f.c.AnnalsHistory={...History,christischArchive:Object.fromEntries(
+    publicRecords.approvals.map(r=>[r.entryId,r.contentSha256]))};
   f.c.annalsRoot_=()=>root;
   f.c.annalsPrivate_=folder=>folder;
   f.c.annalsFile_=(folder,name)=>(folder.files||f.store).has(name);
   f.c.annalsRead_=(folder,name)=>(folder.files||f.store).get(name);
-  f.c.annalsHistoryReadPublic_=url=>url.endsWith('/annals.html')?read('annals.html'):
+  const cards=publicRecords.entries.map(e=>'<article class="annal-entry" id="'+e.id+'"></article>').join('');
+  f.c.annalsHistoryReadPublic_=url=>url.endsWith('/annals.html')?cards:
     url.endsWith('/history.html')?renderHistory(live)+'\n':JSON.stringify(live);
   f.c.annalsOpeningArchive_=()=>publicRecords;
   f.c.UrlFetchApp.fetch=url=>({getResponseCode:()=>200,

@@ -9,7 +9,7 @@ import {subtractStaleHistory} from '../scripts/annals/BoundHistory.mjs';
 import {buildPublishedAnnals,contentDigest} from '../scripts/annals/ApprovedRenderer.mjs';
 
 const read = path => readFileSync(new URL('../'+path, import.meta.url), 'utf8');
-const current = JSON.parse(read('data/club-history.json'));
+const current = JSON.parse(read('tests/fixtures/club-history-revision-3.json'));
 const time = new Date('2026-12-10T11:00:00.000Z');
 const secret = 'fictional-club-observances-test-signing-key';
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value==='object'
@@ -35,12 +35,12 @@ const fixtures = [
 }]}));
 
 test('predecessor regenerates the checked-in signed page exactly', () => {
-  assert.equal(renderHistory(current)+'\n',read('history.html').replaceAll('\r\n','\n'));
+  const checkedIn = JSON.parse(read('data/club-history.json'));
+  assert.equal(renderHistory(checkedIn)+'\n',read('history.html').replaceAll('\r\n','\n'));
 });
 
 test('opening copy preserves signed passages and distributes the two exact public sources', () => {
   const opening = History.openingObservances(current,historyDigest);
-  const archive = JSON.parse(read('data/annals-approved.json'));
   const christisch = opening.observances.find(o=>o.id==='christisch');
   const traditions = opening.chapters.find(c=>c.id==='traditions');
   assert.equal(traditions.passages.length,2);
@@ -55,8 +55,7 @@ test('opening copy preserves signed passages and distributes the two exact publi
   assert.deepEqual([...new Set(sources.map(s=>s.entryId))],[november,december]);
   assert.deepEqual(addition.sources.map(s=>s.entryId),[november]);
   for (const s of [...sources,...addition.sources]) {
-    const exact = archive.approvals.find(a=>a.entryId===s.entryId);
-    assert.equal(s.digest,exact.contentSha256);
+    assert.equal(s.digest,History.christischArchive[s.entryId]);
     assert.equal(s.portrait,null);
   }
   const html = display.historyPage({...current,...opening,schemaVersion:3,revision:4});
