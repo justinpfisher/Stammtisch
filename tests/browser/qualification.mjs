@@ -344,8 +344,8 @@ try{
         const hero=page.locator('main > section.monthly-hero');
         assert.equal(await hero.getAttribute('id'),'monthly-stammtisch');
         assert.match(await hero.locator('h1').innerText(),/The next Stammtisch/);
-        await page.waitForFunction(()=>/^\d{4}-\d{2}-\d{2}$/.test(
-          document.querySelector('[data-monthly-date]').getAttribute('datetime')||''));
+        await page.waitForFunction(()=>document.querySelector('[data-monthly-date]').getAttribute('datetime')===
+          '2026-10-17T00:00:00.000Z',undefined,{timeout:5000});
         assert.match(await hero.innerText(),/8 p.m. ET/);
         assert.equal(await page.locator('header.site-header nav[aria-label="Main navigation"] a').count(),6);
         if(profile.name==='desktop-chromium'){
