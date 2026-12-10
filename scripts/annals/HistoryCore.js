@@ -131,6 +131,46 @@ var AnnalsHistory = (function () {
       return {id:id,heading:CHAPTERS[id],paragraphs:paragraphs};
     }).filter(function(c){return c.paragraphs.length;});
   }
-  return Object.freeze({empty:empty,claim:claim,propose:propose,apply:apply,withdraw:withdraw,resolve:resolve,chapters:chapters});
+  // This is the exact editorial candidate. The publisher must separately verify
+  // both archived approvals and same-source private custody and current rights.
+  var OBSERVANCES_BASE = 'c2037e67856b2e544e4ffbed05512809c3d0b781c6cce49b9bdf6adce74b168e';
+  var CHRISTISCH_ARCHIVE = Object.freeze({
+    'annal-f463f9566e3d9c3fe09465de':'fbd9d1485454f5396cf59f683922069ab3632d967368e3665a784f826b62c7bd',
+    'annal-a06c2f00b4c2f22b0c5e0eac':'38686f2eb6f1fad625699b943d7f257be08533e7f7458ad0aa9902f8126dea36'
+  });
+  function openingObservances(current, hash) {
+    if (current?.schemaVersion !== 2 || current.revision !== 3 || hash(current) !== OBSERVANCES_BASE)
+      throw new Error('The approved opening requires exact signed History revision 3');
+    var [november,december] = Object.entries(CHRISTISCH_ARCHIVE).map(function(pair){
+      return {kind:'annal',entryId:pair[0],digest:pair[1],label:'Supporting Annals entry',portrait:null};
+    });
+    return {
+      observances:[
+        {id:'monthly-observance',heading:'The Monthly Stammtisch',cadence:'Third Friday',passages:[
+          {id:'opening',text:'The company assembles on the third Friday of each month at eight o’clock, Toronto time. The calendar, at least, has been relieved of further deliberation.',sources:[{kind:'record',ref:'monthly-stammtisch'}]}
+        ]},
+        {id:'assembly-observance',heading:'Annual Gentlemen’s Assembly',cadence:'Annual',passages:[
+          {id:'opening',text:'Once a year the company assembles away from its usual quarters, generally at a cottage. A change of premises does not require a reduction in ceremony.',sources:[{kind:'record',ref:'huntsville-assembly'}]}
+        ]},
+        {id:'celebration-of-life-observance',heading:'Celebration of Life',cadence:'Throughout the year',passages:[
+          {id:'opening',text:'The Club maintains a competition of celebrity selections and a record of remembrance for those who have died. The competition has its own rules and register.',sources:[{kind:'record',ref:'remembrance-speech'}]}
+        ]},
+        {id:'christisch',heading:'Christisch',cadence:'December',passages:[
+          {id:'gifts',text:'Each member brings a wrapped article from his own possessions for which he has little further use, but another member might.',sources:[november,december]},
+          {id:'exchange',text:'Gifts are opened in turn; a member may open a wrapped gift or take one already opened. The permitted expenditure is precisely $0.00.',sources:[december]}
+        ]}
+      ],
+      chapters:current.chapters.map(function(chapter){
+        if (chapter.id !== 'traditions') return chapter;
+        return Object.assign({},chapter,{passages:chapter.passages.concat([{
+          id:'christisch-v1',
+          text:'Among the customs that took hold is Christisch, the December exchange of possessions for which their owners have little further use.',
+          sources:[november]
+        }])});
+      })
+    };
+  }
+  return Object.freeze({empty:empty,claim:claim,propose:propose,apply:apply,withdraw:withdraw,resolve:resolve,chapters:chapters,
+    openingObservances:openingObservances});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistory;

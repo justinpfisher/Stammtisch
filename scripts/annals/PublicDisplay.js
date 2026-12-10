@@ -65,7 +65,10 @@ const SITE_LINKS = Object.freeze([
   ['col', 'celebration.html', 'Celebration of Life'],
   ['assembly', 'location.html', 'Annual Assembly']
 ]);
-function siteNav(section, name, nested) {
+function siteLabel(id, label, observances) {
+  return id === 'history' && observances ? 'Club Observances' : label;
+}
+function siteNav(section, name, nested, observances) {
   const active = section === 'home' ? 'monthly' :
     section === 'annals-sub' ? 'annals' :
     section === 'col-sub' ? 'col' : section;
@@ -74,20 +77,20 @@ function siteNav(section, name, nested) {
     SITE_LINKS.map(([id, href, label]) =>
       '<a href="' + href + '"' +
       (id === active && id !== 'club' ? ' aria-current="' + current + '"' : '') +
-      '>' + label + '</a>').join('') + '</nav>';
+      '>' + siteLabel(id, label, observances) + '</a>').join('') + '</nav>';
 }
-function siteHeader(section) {
+function siteHeader(section, observances) {
   const nested = section === 'annals-sub' || section === 'col-sub';
   return '<header class="site-header"><div class="shell header-inner">' +
     '<a class="wordmark" href="index.html" aria-label="Stammtisch Social Club home">' +
     '<img src="assets/crest-small.webp" width="56" height="56" alt="">' +
     '<span>Stammtisch<small>Social Club</small></span></a>' +
-    siteNav(section, 'Main navigation', nested) +
+    siteNav(section, 'Main navigation', nested, observances) +
     '<details class="mobile-site-navigation"><summary>Menu <span aria-hidden="true">+</span></summary>' +
-    siteNav(section, 'Mobile navigation', nested) + '</details>' +
+    siteNav(section, 'Mobile navigation', nested, observances) + '</details>' +
     '</div></header>';
 }
-function siteFooter(section) {
+function siteFooter(section, observances) {
   const nested = section === 'annals-sub' || section === 'col-sub';
   const active = section === 'home' ? 'monthly' :
     section === 'annals-sub' ? 'annals' :
@@ -98,7 +101,7 @@ function siteFooter(section) {
     SITE_LINKS.map(([id,href,label]) =>
       '<a href="' + href + '"' +
       (id === active && id !== 'club' ? ' aria-current="' +
-        (nested ? 'location' : 'page') + '"' : '') + '>' + label + '</a>').join('') +
+        (nested ? 'location' : 'page') + '"' : '') + '>' + siteLabel(id, label, observances) + '</a>').join('') +
     '</nav></div></footer>';
 }
 
@@ -159,12 +162,17 @@ function continuousHistory(chapters) {
     chapter.passages.forEach((passage, index) => {
       const text = '<span id="history-'+escapeHtml(chapter.id)+'-'+escapeHtml(passage.id)+'">'+editorialHtml(passage.text)+'</span>';
       const anchored = index === 0 ? '<span id="chapter-'+escapeHtml(chapter.id)+'">'+text+'</span>' : text;
-      // The Assembly is the example that ends the opening paragraph on traditions.
-      // Give later inserted passages their own paragraphs and retain every deep link.
+      // The Christisch sentence has its own source binding and shares the
+      // traditions paragraph. The Assembly still ends that opening paragraph.
       const previous = chapters[chapterIndex - 1];
+      if (chapter.id === 'traditions' && index === 1 && passage.id === 'christisch-v1' &&
+          chapter.passages[0].id === 'opening-1') {
+        paragraphs[paragraphs.length - 1] += ' '+anchored;
+        return;
+      }
       if (chapter.id === 'assemblies' && index === 0 && passage.id === 'opening-1' &&
-          previous && previous.id === 'traditions' && previous.passages.length === 1 &&
-          previous.passages[0].id === 'opening-1') {
+          previous && previous.id === 'traditions' && previous.passages[0].id === 'opening-1' &&
+          (previous.passages.length === 1 || previous.passages.length === 2 && previous.passages[1].id === 'christisch-v1')) {
         paragraphs[paragraphs.length - 1] += ' '+anchored;
       } else {
         paragraphs.push(anchored);
@@ -189,19 +197,43 @@ function historyNotes(document) {
     '<p>'+escapeHtml(EDITORIAL_NOTICE)+'</p><p><a href="mailto:annals@stammtischbrewery.com">Members: contribute a recollection or correction</a></p></details>';
 }
 
-function historyMembers() {
+function historyMembers(nested) {
   const members = Object.entries(HISTORY_PORTRAITS).sort((a, b) => a[1].localeCompare(b[1], 'en'));
-  return '<section class="history-members" aria-labelledby="members-heading"><h2 id="members-heading">The members</h2><ul>'+
+  const heading = nested ? 'h3' : 'h2';
+  return '<section class="history-members" aria-labelledby="members-heading"><'+heading+' id="members-heading">The members</'+heading+'><ul>'+
     members.map(([key, name]) => '<li><img src="assets/members/annals/'+key+'-annals.webp" alt="" width="96" height="96" loading="lazy" decoding="async"><span>'+escapeHtml(name)+'</span></li>').join('')+
     '</ul></section>';
 }
 
+const OBSERVANCE_LINKS = Object.freeze({
+  'monthly-observance': ['index.html#monthly-stammtisch', 'Monthly Stammtisch'],
+  'assembly-observance': ['location.html', 'Annual Assembly'],
+  'celebration-of-life-observance': ['celebration.html', 'Celebration of Life']
+});
+
+function observancesPage(observances) {
+  return '<header class="observances-masthead"><h1>Club Observances</h1>'+
+    '<p>Certain practices to which the Club has, over time, become accustomed.</p>'+
+    '<a class="observance-link" href="#club-history">Jump to Club History</a></header>'+
+    observances.map(observance => {
+      const link = Object.hasOwn(OBSERVANCE_LINKS, observance.id) ? OBSERVANCE_LINKS[observance.id] : null;
+      return '<section class="club-observance" id="'+escapeHtml(observance.id)+'"><h2>'+escapeHtml(observance.heading)+'</h2>'+
+        '<p class="observance-cadence">'+escapeHtml(observance.cadence)+'</p>'+
+        observance.passages.map(passage => '<p>'+editorialHtml(passage.text)+'</p>').join('')+
+        (link ? '<a class="observance-link" href="'+link[0]+'">'+link[1]+'</a>' : '')+'</section>';
+    }).join('');
+}
+
 function historyPage(document) {
   const compact = isCompactHistory(document);
-  const body = compact
+  const combined = document.schemaVersion === 3;
+  const body = combined ? observancesPage(document.observances)+
+    '<section class="observances-history" aria-labelledby="club-history"><h2 id="club-history" tabindex="-1">Club History</h2>'+
+    continuousHistory(document.chapters)+historyNotes(document)+historyMembers(true)+'</section>'
+    : compact
     ? '<header class="history-masthead"><h1>Club History</h1></header>'+continuousHistory(document.chapters)+historyNotes(document)+historyMembers()
     : `<a class="history-back" href="annals.html">← The Annals</a><header class="history-masthead"><p class="eyebrow">The living record</p><h1>Club History</h1><p class="history-lead">A record assembled from what the Club can substantiate. Its past is considered important enough to preserve, but not to improve by invention.</p>${document.updatedAt?'<p class="history-meta">'+escapeHtml(displayDate('Submitted '+document.updatedAt.slice(0,7)).replace('Submitted','Updated'))+'</p>':''}<p class="history-meta history-revisions">Revision ${document.revision} · <a href="https://github.com/justinpfisher/Stammtisch/commits/main/history.html">Public revision history ↗</a></p></header>${historyChapters(document)}${historyCompany(document)}${historyContributorRow(document)}<footer>${escapeHtml(EDITORIAL_NOTICE)}<p><a href="mailto:annals@stammtischbrewery.com">Members: contribute a recollection or correction</a></p></footer>`;
-  return `<!doctype html><html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#193d32"><title>Club History | Stammtisch Social Club</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="history.css"></head><body><a class="skip-link" href="#main">Skip to content</a>${siteHeader('history')}<main id="main" class="shell history-reading${compact ? ' history-compact' : ''}" data-history-revision="${document.revision}">${body}</main>${siteFooter('history')}</body></html>`;
+  return `<!doctype html><html lang="en-CA"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#193d32"><title>${combined ? 'Club Observances' : 'Club History'} | Stammtisch Social Club</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="history.css"></head><body><a class="skip-link" href="#main">Skip to content</a>${siteHeader('history',combined)}<main id="main" class="shell history-reading${compact || combined ? ' history-compact' : ''}" data-history-revision="${document.revision}">${body}</main>${siteFooter('history',combined)}</body></html>`;
 }
 return Object.freeze({displayDate:displayDate,editorialHtml:editorialHtml,recipeIntroduction:recipeIntroduction,
   EDITORIAL_NOTICE:EDITORIAL_NOTICE,historyPage:historyPage,

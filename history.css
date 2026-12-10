@@ -37,10 +37,21 @@
 .history-notes p + p { margin-top: .5rem; }
 .history-notes a { display: inline-flex; align-items: center; min-height: 44px; color: var(--forest); }
 .history-members { padding-top: 1.25rem; border-top: 1px solid var(--line); }
-.history-members h2 { font: 28px/1.25 var(--serif); }
+.history-members h2, .history-members h3 { font: 28px/1.25 var(--serif); }
 .history-members ul { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 1.25rem .75rem; margin: 1rem 0 0; padding: 0; list-style: none; }
 .history-members li { display: grid; justify-items: center; gap: .35rem; font: 17px/1.4 var(--serif); }
 .history-members img { width: min(100%,96px); height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 50%; }
 @media (max-width: 650px) {
   .history-members ul { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
+
+.observances-masthead { padding-bottom: 1.5rem; }
+.observances-masthead h1 { color: var(--forest); font: clamp(40px,7vw,68px)/1.12 var(--serif); }
+.observances-masthead p, .club-observance p { max-width: 63ch; font: clamp(17px,2vw,20px)/1.65 var(--serif); }
+.observances-masthead p { margin-top: .75rem; }
+.club-observance, .observances-history { padding-block: 1.5rem; border-top: 1px solid var(--line); }
+.club-observance h2, .observances-history > h2 { color: var(--forest); font: clamp(27px,4vw,38px)/1.2 var(--serif); }
+.club-observance p + p, .observances-history .history-story { margin-top: .75rem; }
+.club-observance .observance-cadence { margin-top: .35rem; color: var(--muted); font: 600 .875rem/1.5 var(--sans); }
+.observance-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: .25rem; color: var(--forest); text-decoration: underline; text-underline-offset: .2em; }
+.observance-link:focus-visible, #club-history:focus-visible { outline: 2px solid var(--forest); outline-offset: 4px; }
