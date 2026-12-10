@@ -1,12 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHmac} from 'node:crypto';
 import display from '../scripts/annals/PublicDisplay.js';
 import History from '../scripts/annals/HistoryCore.js';
-import {historyDigest,renderHistory} from '../scripts/annals/HistoryPublisher.mjs';
+import {applyHistoryRevision,HISTORY_DESTINATIONS_MODE,HISTORY_MODE,historyDigest,renderHistory} from '../scripts/annals/HistoryPublisher.mjs';
+import {subtractStaleHistory} from '../scripts/annals/BoundHistory.mjs';
+import {buildPublishedAnnals,contentDigest} from '../scripts/annals/ApprovedRenderer.mjs';
 
 const read = path => readFileSync(new URL('../'+path, import.meta.url), 'utf8');
 const current = JSON.parse(read('data/club-history.json'));
+const time = new Date('2026-12-10T11:00:00.000Z');
+const secret = 'fictional-club-observances-test-signing-key';
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value==='object'
+  ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])) : value;
+const sign = value => createHmac('sha256',secret).update(JSON.stringify(canonical(value))).digest('hex');
+const firstEdition = () => ({...current,...History.openingObservances(current,historyDigest),
+  schemaVersion:3,revision:4,updatedAt:time.toISOString(),christischAnnalsRetired:false});
+function eventFor(prior,document,mode=HISTORY_DESTINATIONS_MODE) {
+  const approval = {mode,previousDigest:historyDigest(prior),contentSha256:historyDigest(document),issuedAt:document.updatedAt};
+  return {action:'annals-history-revision',client_payload:{document,approval:{...approval,signature:sign({document,approval})}}};
+}
+function apply(prior,event) {
+  return applyHistoryRevision({current:prior,event,secret,enabled:true,now:time});
+}
 const fixtures = [
   ['monthly-observance', 'The Monthly Stammtisch', 'Third Friday'],
   ['assembly-observance', 'Annual Gentlemen’s Assembly', 'Annual'],
@@ -87,4 +104,67 @@ test('observance prose is escaped and source fields cannot supply links or image
   assert.match(html,/<p class="observance-cadence">A &amp; B<\/p>/);
   assert.match(html,/<p>&lt;em&gt;Verbatim text&lt;\/em&gt;<\/p>/);
   assert.doesNotMatch(html,/example\.invalid|PRIVATE SOURCE/);
+});
+
+test('signed schema transition requires exact opening, then a separate retirement-only successor', () => {
+  const opening = firstEdition();
+  const retire = {...opening,revision:5,christischAnnalsRetired:true};
+  assert.equal(apply(current,eventFor(current,opening)),opening);
+  assert.throws(()=>apply(current,eventFor(current,opening,HISTORY_MODE)),/Stale or altered/);
+  const early = {...opening,christischAnnalsRetired:true};
+  assert.throws(()=>apply(current,eventFor(current,early)),/approved treatments/);
+  const altered = structuredClone(opening);
+  altered.observances[3].passages[0].text = 'A different opening was proposed.';
+  assert.throws(()=>apply(current,eventFor(current,altered)),/approved treatments/);
+  assert.equal(apply(opening,eventFor(opening,retire)),retire);
+  const hiddenChange = {...retire,observances:retire.observances.slice(1)};
+  assert.throws(()=>apply(opening,eventFor(opening,hiddenChange)),/exact earlier published/);
+  const restore = {...retire,revision:6,christischAnnalsRetired:false};
+  assert.throws(()=>apply(retire,eventFor(retire,restore)),/exact earlier published/);
+  const old = {...current,revision:5,updatedAt:time.toISOString()};
+  assert.throws(()=>apply(opening,eventFor(opening,old,HISTORY_MODE)),/downgrade/);
+});
+
+test('retirement keeps both signed records and replaces only their card markup', () => {
+  const opening = firstEdition();
+  const archiveIds = Object.keys(History.christischArchive);
+  const entries = [
+    ...archiveIds.map((id,index)=>({id,category:'club_history',title:'Fictional archive card '+(index+1)})),
+    {id:'annal-'+'2'.repeat(24),category:'miscellany',title:'Fictional unrelated card'}
+  ].map(entry=>({...entry,summary:'Fictional test entry.',year:2026,dateLabel:'',sortDate:'',credit:'anonymous',
+    quoteVerbatim:'',recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]}}));
+  const approvals = entries.map(entry=>{
+    const approval = {entryId:entry.id,approvedAt:time.toISOString(),contentSha256:contentDigest(entry),
+      consents:{publication:true,quotePublication:false,recipeVerified:false,namedAttribution:false,photoPublication:false}};
+    return {...approval,signature:sign({entry,approval})};
+  });
+  const saved = JSON.stringify({entries,approvals});
+  const before = buildPublishedAnnals(entries,approvals,secret,opening).html;
+  assert.match(before,/Fictional archive card 1/);
+  assert.match(before,/Fictional archive card 2/);
+  const after = buildPublishedAnnals(entries,approvals,secret,
+    {...opening,revision:5,christischAnnalsRetired:true}).html;
+  assert.equal(JSON.stringify({entries,approvals}),saved);
+  assert.doesNotMatch(after,/Fictional archive card|Archival Records|collection-club-history/);
+  assert.match(after,/Fictional unrelated card/);
+  for (const id of archiveIds) {
+    assert.ok(after.includes('<p id="'+id+'"><a href="history.html#christisch">Christisch in Club Observances</a></p>'));
+  }
+  const invalid = [{...approvals[0],signature:'0'.repeat(64)},...approvals.slice(1)];
+  assert.throws(()=>buildPublishedAnnals(entries,invalid,secret,
+    {...opening,revision:5,christischAnnalsRetired:true}),/Missing authenticated exact-content approval/);
+});
+
+test('signed Annals withdrawal removes only the treatment passages that lost support', () => {
+  const before = {...firstEdition(),christischAnnalsRetired:true};
+  const [november,december] = Object.keys(History.christischArchive);
+  const next = subtractStaleHistory(before,[{id:december}],
+    [{entryId:december,contentSha256:History.christischArchive[december]}],time);
+  assert.equal(next.christischAnnalsRetired,true);
+  assert.deepEqual(next.observances.find(o=>o.id==='christisch').passages.map(p=>p.id),['exchange']);
+  assert.deepEqual(next.chapters.find(c=>c.id==='traditions').passages.map(p=>p.id),['opening-1']);
+  assert.equal(next.chapters[0],before.chapters[0]);
+  assert.doesNotMatch(renderHistory(next),new RegExp(november));
+  assert.equal(subtractStaleHistory(next,[{id:december}],[{entryId:december,
+    contentSha256:History.christischArchive[december]}],time),next);
 });

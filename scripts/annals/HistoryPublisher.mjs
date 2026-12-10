@@ -3,15 +3,17 @@ import { readFile,writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import display from './PublicDisplay.js';
+import History from './HistoryCore.js';
 import { validateBoundHistory, subtractStaleHistory } from './BoundHistory.mjs';
 
 export const HISTORY_MODE='source-grounded-history-revision-v1';
+export const HISTORY_DESTINATIONS_MODE='source-grounded-history-destinations-v1';
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
 export const historyDigest=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===[...keys].sort().join(',');
 export const emptyHistory=()=>({schemaVersion:1,revision:0,chapters:[],updatedAt:''});
 export function validateHistory(value){
-  if(value?.schemaVersion===2) return validateBoundHistory(value);
+  if(value?.schemaVersion===2||value?.schemaVersion===3) return validateBoundHistory(value);
   if(!exact(value,['schemaVersion','revision','chapters','updatedAt'])||value.schemaVersion!==1||!Number.isSafeInteger(value.revision)||value.revision<0||!Array.isArray(value.chapters)||value.chapters.length>4||typeof value.updatedAt!=='string'||value.revision>0&&!Number.isFinite(Date.parse(value.updatedAt)))throw Error('Invalid public history');
   const ids=new Set();
   for(const c of value.chapters){
@@ -26,12 +28,32 @@ export function applyHistoryRevision({current,event,secret,enabled,now=new Date(
   if(enabled!==true||typeof secret!=='string'||secret.length<32||event?.action!=='annals-history-revision'||!exact(event.client_payload,['document','approval']))throw Error('History authority unavailable');
   const {document,approval}=event.client_payload;
   validateHistory(document);
-  if(current.schemaVersion===2&&document.schemaVersion!==2)throw Error('History downgrade would discard source bindings');
-  if(!exact(approval,['mode','previousDigest','contentSha256','issuedAt','signature'])||approval.mode!==HISTORY_MODE||approval.previousDigest!==historyDigest(current)||approval.contentSha256!==historyDigest(document)||document.revision!==current.revision+1||approval.issuedAt!==document.updatedAt||!Number.isFinite(Date.parse(approval.issuedAt))||now.getTime()-Date.parse(approval.issuedAt)>86400000||Date.parse(approval.issuedAt)>now.getTime()+60000||!/^[a-f0-9]{64}$/.test(approval.signature))throw Error('Stale or altered history revision');
+  if(document.schemaVersion<current.schemaVersion)throw Error('History downgrade would discard source bindings');
+  const mode=document.schemaVersion===3?HISTORY_DESTINATIONS_MODE:HISTORY_MODE;
+  if(!exact(approval,['mode','previousDigest','contentSha256','issuedAt','signature'])||approval.mode!==mode||approval.previousDigest!==historyDigest(current)||approval.contentSha256!==historyDigest(document)||document.revision!==current.revision+1||approval.issuedAt!==document.updatedAt||!Number.isFinite(Date.parse(approval.issuedAt))||now.getTime()-Date.parse(approval.issuedAt)>86400000||Date.parse(approval.issuedAt)>now.getTime()+60000||!/^[a-f0-9]{64}$/.test(approval.signature))throw Error('Stale or altered history revision');
   const {signature,...proof}=approval;
   const expected=createHmac('sha256',secret).update(JSON.stringify(canonical({document,approval:proof}))).digest();
   if(!timingSafeEqual(expected,Buffer.from(signature,'hex')))throw Error('Invalid history signature');
+  if(document.schemaVersion===3) verifyDestinationTransition(current,document);
   return document;
+}
+
+function verifyDestinationTransition(current,document){
+  const {chapters,observances,christischAnnalsRetired}=document;
+  if(current.schemaVersion!==3){
+    const approved=History.openingObservances(current,historyDigest);
+    if(christischAnnalsRetired||historyDigest({chapters,observances})!==historyDigest(approved))
+      throw Error('The combined opening differs from its approved treatments');
+    return;
+  }
+  if(current.christischAnnalsRetired===christischAnnalsRetired)return;
+  const approved=History.christischTreatments();
+  const observance=current.observances.find(o=>o.id==='christisch');
+  const passage=current.chapters.find(c=>c.id==='traditions')?.passages.find(p=>p.id==='christisch-v1');
+  if(!christischAnnalsRetired||!observance||!passage||
+    historyDigest({observance,passage})!==historyDigest(approved)||
+    historyDigest({chapters,observances})!==historyDigest({chapters:current.chapters,observances:current.observances}))
+    throw Error('Christisch card retirement requires both exact earlier published treatments');
 }
 export function renderHistory(document){
   validateHistory(document);

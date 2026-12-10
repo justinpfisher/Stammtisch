@@ -8,14 +8,48 @@ const slug = /^[a-z][a-z0-9-]{0,79}$/;
 const annalId = /^annal-[a-f0-9]{24}$/;
 const sha = /^[a-f0-9]{64}$/;
 const portraits = Object.freeze({fish:'Justin', marc:'Marc', matt:'Matt', ken:'Ken', jamie:'Jamie', jerome:'Jerome'});
+const openingObservanceIds = ['monthly-observance','assembly-observance','celebration-of-life-observance','christisch'];
 const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
   Object.keys(value).sort().join(',') === [...keys].sort().join(',');
 const copy = (s, max = 1500) => typeof s === 'string' && s.trim().length > 0 && s.length <= max &&
   !/[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?:\/\/|<[^>]+>/i.test(s) &&
   !/\b(?:motherfucker|motherfucking|fucking|fucked|fucker|fuck|bullshit|shitty|shit|asshole|bastard|bitch|cunt|dickhead)\b/i.test(s);
 
+function validatePassages(passages, destinations) {
+  const ids = new Set();
+  for (const p of passages) {
+    if (!exact(p,['id','text','sources']) || typeof p.id !== 'string' || !slug.test(p.id) || ids.has(p.id) ||
+        !copy(p.text) || !Array.isArray(p.sources) || !p.sources.length || p.sources.length > 30)
+      throw Error('Invalid bound History passage');
+    ids.add(p.id);
+    const sources = new Set();
+    for (const s of p.sources) {
+      if (s?.kind === 'annal') {
+        if (!exact(s,['kind','entryId','digest','label','portrait']) ||
+            typeof s.entryId !== 'string' || !annalId.test(s.entryId) ||
+            typeof s.digest !== 'string' || !sha.test(s.digest) || !copy(s.label,160) ||
+            (s.portrait !== null && !Object.hasOwn(portraits,s.portrait)) || sources.has(s.entryId))
+          throw Error('Invalid History Annals source');
+        sources.add(s.entryId);
+      } else if (destinations && s?.kind === 'attested') {
+        if (!exact(s,['kind','fingerprint']) || typeof s.fingerprint !== 'string' ||
+            !sha.test(s.fingerprint) || sources.has(s.fingerprint)) throw Error('Invalid private source attestation');
+        sources.add(s.fingerprint);
+      } else {
+        // Public reference names are intentionally opaque. No private URLs or raw evidence.
+        if (!exact(s,['kind','ref']) || s.kind !== 'record' || typeof s.ref !== 'string' ||
+            !slug.test(s.ref) || sources.has(s.ref)) throw Error('Invalid History record reference');
+        sources.add(s.ref);
+      }
+    }
+  }
+}
+
 export function validateBoundHistory(value) {
-  if (!exact(value, ['schemaVersion','revision','chapters','updatedAt']) || value.schemaVersion !== 2 ||
+  const destinations = value?.schemaVersion === 3;
+  const fields = ['schemaVersion','revision','chapters','updatedAt'];
+  if (destinations) fields.push('observances','christischAnnalsRetired');
+  if (!exact(value, fields) || ![2,3].includes(value.schemaVersion) ||
       !Number.isSafeInteger(value.revision) || value.revision < 1 || !Array.isArray(value.chapters) ||
       value.chapters.length > CHAPTER_IDS.length || typeof value.updatedAt !== 'string' ||
       !Number.isFinite(Date.parse(value.updatedAt))) throw Error('Invalid bound History document');
@@ -25,35 +59,29 @@ export function validateBoundHistory(value) {
         !copy(c.heading,80) || !Array.isArray(c.passages) || !c.passages.length || c.passages.length > 150)
       throw Error('Invalid bound History chapter');
     chapters.add(c.id);
+    validatePassages(c.passages,destinations);
+  }
+  if (destinations) {
+    if (typeof value.christischAnnalsRetired !== 'boolean' || !Array.isArray(value.observances) ||
+        value.observances.length > 40) throw Error('Invalid Club Observances');
     const ids = new Set();
-    for (const p of c.passages) {
-      if (!exact(p,['id','text','sources']) || typeof p.id !== 'string' || !slug.test(p.id) || ids.has(p.id) ||
-          !copy(p.text) || !Array.isArray(p.sources) || !p.sources.length || p.sources.length > 30)
-        throw Error('Invalid bound History passage');
-      ids.add(p.id);
-      const sources = new Set();
-      for (const s of p.sources) {
-        if (s?.kind === 'annal') {
-          if (!exact(s,['kind','entryId','digest','label','portrait']) ||
-              typeof s.entryId !== 'string' || !annalId.test(s.entryId) ||
-              typeof s.digest !== 'string' || !sha.test(s.digest) || !copy(s.label,160) ||
-              (s.portrait !== null && !Object.hasOwn(portraits,s.portrait)) || sources.has(s.entryId))
-            throw Error('Invalid History Annals source');
-          sources.add(s.entryId);
-        } else {
-          // Public reference names are intentionally opaque. No private URLs or raw evidence.
-          if (!exact(s,['kind','ref']) || s.kind !== 'record' || typeof s.ref !== 'string' ||
-              !slug.test(s.ref) || sources.has(s.ref)) throw Error('Invalid History record reference');
-          sources.add(s.ref);
-        }
-      }
+    for (const o of value.observances) {
+      if (!exact(o,['id','heading','cadence','passages']) || typeof o.id !== 'string' || !slug.test(o.id) ||
+          (!openingObservanceIds.includes(o.id) && !o.id.startsWith('observance-')) || ids.has(o.id) ||
+          !copy(o.heading,80) || !copy(o.cadence,60) ||
+          !Array.isArray(o.passages) || !o.passages.length || o.passages.length > 30)
+        throw Error('Invalid Club Observance');
+      ids.add(o.id);
+      validatePassages(o.passages,true);
+      if (o.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.portrait!==null)))
+        throw Error('Club Observances do not carry contributor portraits');
     }
   }
   return value;
 }
 
 export function historyCredits(value) {
-  if (value.schemaVersion !== 2) return [];
+  if (value.schemaVersion < 2) return [];
   const slugs = new Set();
   for (const chapter of value.chapters) for (const passage of chapter.passages)
     for (const source of passage.sources) if (source.kind === 'annal' && source.portrait) slugs.add(source.portrait);
@@ -62,7 +90,7 @@ export function historyCredits(value) {
 
 export function historyBacklinks(value) {
   const links = new Map();
-  if (value.schemaVersion !== 2) return links;
+  if (value.schemaVersion < 2) return links;
   for (const chapter of value.chapters) for (const passage of chapter.passages)
     for (const source of passage.sources) if (source.kind === 'annal') {
       const chapters = links.get(source.entryId) || new Map();
@@ -109,7 +137,7 @@ function subtractOpeningRecipe(c,p,missing){
 // Retain a reviewed passage when the verified correction only adds a photo.
 // Other source changes may remove support and credit.
 export function subtractStaleHistory(value, entries, receipts, now) {
-  if (value.schemaVersion !== 2) return value;
+  if (value.schemaVersion < 2) return value;
   validateBoundHistory(value);
   const support = archivedSupport(entries,receipts);
   let changed = false;
@@ -142,5 +170,13 @@ export function subtractStaleHistory(value, entries, receipts, now) {
     return passages.length === chapter.passages.length && passages.every((p,i) => p === chapter.passages[i])
       ? chapter : {...chapter,passages};
   }).filter(c => c.passages.length);
-  return changed ? validateBoundHistory({...value,revision:value.revision+1,updatedAt:now.toISOString(),chapters}) : value;
+  const observances = value.observances?.flatMap(observance => {
+    const passages = observance.passages.filter(p =>
+      p.sources.every(s=>s.kind!=='annal'||support.get(s.entryId)?.digest===s.digest));
+    if (passages.length === observance.passages.length) return [observance];
+    changed = true;
+    return passages.length ? [{...observance,passages}] : [];
+  });
+  return changed ? validateBoundHistory({...value,revision:value.revision+1,updatedAt:now.toISOString(),chapters,
+    ...(observances ? {observances} : {})}) : value;
 }

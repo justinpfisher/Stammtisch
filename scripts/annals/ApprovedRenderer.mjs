@@ -9,6 +9,7 @@ import { escapeHtml } from './PrivatePreview.mjs';
 import { displayDate, editorialHtml, recipeIntroduction, EDITORIAL_NOTICE, siteHeader, siteFooter } from './EditorialDisplay.mjs';
 import { emptyHistory, validateHistory } from './HistoryPublisher.mjs';
 import { historyBacklinks } from './BoundHistory.mjs';
+import History from './HistoryCore.js';
 import {validateEditorialManifest} from './EditorialPhotoManifest.mjs';
 
 const TYPES = Object.freeze({
@@ -278,7 +279,7 @@ function photoMarkup(entry,editorialManifest) {
     return '<figure><a data-photo-view data-photo-sha256="'+p.sha256+'" href="'+asset+'">'+image+'</a>'+(p.caption ? '<figcaption>'+editorialHtml(p.caption)+'</figcaption>' : '')+'</figure>';
   }).join('') + '</div>' : '';
 }
-function approvedEntryMarkup(entry,editorialManifest,chapterLinks) {
+function approvedEntryMarkup(entry,editorialManifest,chapterLinks,categoryTitle) {
   const esc = escapeHtml, text = editorialHtml;
   const historyLinks=Array.from(chapterLinks || [], ([id,heading]) =>
     '<a class="annal-entry-link annal-history-link" href="history.html#chapter-'+esc(id)+'">Read in Club History: '+esc(heading)+'</a>').join('');
@@ -341,7 +342,7 @@ function approvedEntryMarkup(entry,editorialManifest,chapterLinks) {
     (Photos.photos(entry).length ? ' annal-entry--has-photo' : '') +
     '" id="' + esc(entry.id) + '" data-annals-category="' + esc(entry.category) + '">' +
     '<header class="annal-entry-head"><div><p class="annal-type">' +
-    esc(TYPES[entry.category]) + '</p>' + (entry.title ? '<h2 class="annal-entry-title">' +
+    esc(categoryTitle) + '</p>' + (entry.title ? '<h2 class="annal-entry-title">' +
     text(entry.title) + '</h2>' : '') + date + correction +
     '</div><a class="annal-permalink" href="#' + esc(entry.id) +
     '" aria-label="Direct link to ' + esc(entry.title || 'this entry') + '">↗</a></header>' +
@@ -381,6 +382,13 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
   if (new Set(receipts.map(r => r && r.entryId)).size !== receipts.length) {
     throw new Error('Duplicate approval receipt');
   }
+  const combined = history.schemaVersion === 3;
+  const retired = combined && history.christischAnnalsRetired ? Object.keys(History.christischArchive) : [];
+  const visible = accepted.filter(item=>!retired.includes(item.id));
+  const relocated = retired.length ? '<div class="annal-relocations">'+retired.map(id=>
+    '<p id="'+id+'">'+(history.observances.some(o=>o.id==='christisch')
+      ? '<a href="history.html#christisch">Christisch in Club Observances</a>'
+      : 'This entry is no longer displayed here.')+'</p>').join('')+'</div>' : '';
   // Newest first by verified submission or public receipt, falling back to source dates.
   const orderTime = item => {
     const receipt = receipts.find(r => r?.entryId === item.id);
@@ -388,21 +396,21 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
       (item.sortDate ? item.sortDate + 'T00:00:00Z' : item.year + '-01-01T00:00:00Z');
     return Date.parse(raw);
   };
-  accepted.sort((a, b) => orderTime(b) - orderTime(a) || b.year - a.year ||
+  visible.sort((a, b) => orderTime(b) - orderTime(a) || b.year - a.year ||
     b.sortDate.localeCompare(a.sortDate) || a.title.localeCompare(b.title));
   // Filtering enhances static signed HTML; the content is visible without JavaScript.
   const populatedTypes = Object.keys(TYPES).filter(category =>
-    accepted.some(item => item.category === category));
+    visible.some(item => item.category === category));
   const filterLabels = {
     cocktail: 'Cocktails', quotation: 'Remarks', monthly_gathering: 'Occasions',
-    assembly: 'Assemblies', club_history: 'Records', artefact: 'Keepsakes', miscellany: 'Miscellany',
+    assembly: 'Assemblies', club_history: combined ? 'Recollections' : 'Records', artefact: 'Keepsakes', miscellany: 'Miscellany',
   };
   const categoryAnchors = populatedTypes.map(category =>
     '<span class="annal-anchor" id="collection-' +
     category.replaceAll('_', '-') + '" aria-hidden="true"></span>').join('');
-  const historyLink = history.chapters.length
-    ? '<a class="annal-collection-link" href="history.html">Club History ↗</a>' : '';
-  const photosLink = accepted.some(e => Photos.photos(e).length)
+  const historyLink = history.chapters.length || combined && history.observances.length
+    ? '<a class="annal-collection-link" href="history.html">'+(combined ? 'Club Observances' : 'Club History')+' ↗</a>' : '';
+  const photosLink = visible.some(e => Photos.photos(e).length)
     ? '<a class="annal-collection-link" href="photos.html">Photographs ↗</a>' : '';
   const filters = populatedTypes.length > 1
     ? '<a href="#annals-entries" data-annals-filter="all" aria-current="true">All entries</a>' +
@@ -415,15 +423,16 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
       filters + historyLink + photosLink + '</nav>' : '';
   const miscellanyIntro = populatedTypes.includes('miscellany')
     ? '<section id="annal-miscellany-intro" aria-labelledby="annal-miscellany-heading"' + (filters ? ' hidden' : '') + '><div class="annal-guidance-body"><h2 id="annal-miscellany-heading">The Register of Miscellany</h2><p>For stray observations, small curiosities, and other bits of Stammtisch life that don’t fit anywhere else but deserve to be annalled.</p></div></section>' : '';
-  const listHeader = accepted.length
+  const listHeader = visible.length
     ? '<div class="annal-toolbar"><div><p class="eyebrow">A living index</p>' +
       '<h2>Recently recorded</h2><p id="annal-result-count" role="status" aria-live="polite">' +
-      accepted.length + (accepted.length === 1 ? ' entry shown' : ' entries shown') +
+      visible.length + (visible.length === 1 ? ' entry shown' : ' entries shown') +
       ' · Newest first</p></div></div>' : '';
-  const stream = accepted.length
+  const stream = visible.length
     ? '<section class="annal-stream" id="annals-entries" aria-label="Published contributions">' +
-      accepted.map(item=>approvedEntryMarkup(item,editorialManifest,backlinks.get(item.id))).join('') + '</section>' : '';
-  const emptyState = accepted.length === 0 && !history.chapters.length
+      visible.map(item=>approvedEntryMarkup(item,editorialManifest,backlinks.get(item.id),
+        combined && item.category==='club_history' ? 'Club Recollections' : TYPES[item.category])).join('') + '</section>' : '';
+  const emptyState = visible.length === 0 && !history.chapters.length
     ? '<p class="annal-empty">The record awaits an approved contribution.</p>' : '';
   const html = `<!doctype html>
 <html lang="en-CA">
@@ -441,7 +450,7 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
-${siteHeader('annals')}
+${siteHeader('annals',combined)}
 <main id="main" class="shell">
 <section class="annal-hero"><div class="annal-hero-inner">
 <div><p class="eyebrow">The permanent record</p>
@@ -471,10 +480,10 @@ ${categoryAnchors}
 ${listHeader}
 ${navigation}
 ${miscellanyIntro}
-${stream}${emptyState}
+${stream}${emptyState}${relocated}
 <p class="annal-editorial-notice">${EDITORIAL_NOTICE}</p>
 </main>
-${siteFooter('annals')}
+${siteFooter('annals',combined)}
 </body></html>`;
   return { html, entryCount: accepted.length };
 }

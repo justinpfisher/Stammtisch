@@ -138,12 +138,26 @@ var AnnalsHistory = (function () {
     'annal-f463f9566e3d9c3fe09465de':'fbd9d1485454f5396cf59f683922069ab3632d967368e3665a784f826b62c7bd',
     'annal-a06c2f00b4c2f22b0c5e0eac':'38686f2eb6f1fad625699b943d7f257be08533e7f7458ad0aa9902f8126dea36'
   });
-  function openingObservances(current, hash) {
-    if (current?.schemaVersion !== 2 || current.revision !== 3 || hash(current) !== OBSERVANCES_BASE)
-      throw new Error('The approved opening requires exact signed History revision 3');
+  function christischTreatments() {
     var [november,december] = Object.entries(CHRISTISCH_ARCHIVE).map(function(pair){
       return {kind:'annal',entryId:pair[0],digest:pair[1],label:'Supporting Annals entry',portrait:null};
     });
+    return {
+      observance:{id:'christisch',heading:'Christisch',cadence:'December',passages:[
+        {id:'gifts',text:'Each member brings a wrapped article from his own possessions for which he has little further use, but another member might.',sources:[november,december]},
+        {id:'exchange',text:'Gifts are opened in turn; a member may open a wrapped gift or take one already opened. The permitted expenditure is precisely $0.00.',sources:[december]}
+      ]},
+      passage:{
+        id:'christisch-v1',
+        text:'Among the customs that took hold is Christisch, the December exchange of possessions for which their owners have little further use.',
+        sources:[november]
+      }
+    };
+  }
+  function openingObservances(current, hash) {
+    if (current?.schemaVersion !== 2 || current.revision !== 3 || hash(current) !== OBSERVANCES_BASE)
+      throw new Error('The approved opening requires exact signed History revision 3');
+    var christisch=christischTreatments();
     return {
       observances:[
         {id:'monthly-observance',heading:'The Monthly Stammtisch',cadence:'Third Friday',passages:[
@@ -155,22 +169,16 @@ var AnnalsHistory = (function () {
         {id:'celebration-of-life-observance',heading:'Celebration of Life',cadence:'Throughout the year',passages:[
           {id:'opening',text:'The Club maintains a competition of celebrity selections and a record of remembrance for those who have died. The competition has its own rules and register.',sources:[{kind:'record',ref:'remembrance-speech'}]}
         ]},
-        {id:'christisch',heading:'Christisch',cadence:'December',passages:[
-          {id:'gifts',text:'Each member brings a wrapped article from his own possessions for which he has little further use, but another member might.',sources:[november,december]},
-          {id:'exchange',text:'Gifts are opened in turn; a member may open a wrapped gift or take one already opened. The permitted expenditure is precisely $0.00.',sources:[december]}
-        ]}
+        christisch.observance
       ],
       chapters:current.chapters.map(function(chapter){
         if (chapter.id !== 'traditions') return chapter;
-        return Object.assign({},chapter,{passages:chapter.passages.concat([{
-          id:'christisch-v1',
-          text:'Among the customs that took hold is Christisch, the December exchange of possessions for which their owners have little further use.',
-          sources:[november]
-        }])});
+        return Object.assign({},chapter,{passages:chapter.passages.concat([christisch.passage])});
       })
     };
   }
   return Object.freeze({empty:empty,claim:claim,propose:propose,apply:apply,withdraw:withdraw,resolve:resolve,chapters:chapters,
-    openingObservances:openingObservances});
+    openingObservances:openingObservances,christischTreatments:christischTreatments,
+    christischArchive:CHRISTISCH_ARCHIVE});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistory;
