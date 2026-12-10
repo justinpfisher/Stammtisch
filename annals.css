@@ -21,6 +21,8 @@
 .annal-collections a[aria-current="true"]{box-shadow:inset 0 -3px 0 var(--brass)}
 .annal-collections .annal-collection-link{border-color:transparent;text-decoration:underline;text-underline-offset:4px}
 .annal-anchor{position:relative;display:block;scroll-margin-top:18px}
+/* Retired entries keep their bookmarks without adding links to the normal page. */
+.annal-relocations > p:not(:target){display:none}
 .annal-stream{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-items:start;padding-bottom:30px}
 .annal-entry{min-width:0;position:relative;padding:23px 24px 19px;background:#fcf9f0;border:1px solid #d3cebe;border-top:3px solid var(--forest);border-radius:3px;box-shadow:0 5px 18px rgb(26 42 29 / .035);overflow-wrap:anywhere}
 .annal-entry:target{outline:3px solid var(--brass);outline-offset:3px}

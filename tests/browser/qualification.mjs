@@ -374,6 +374,11 @@ try{
         await page.reload();
         await page.locator('[data-christisch-particulars]').waitFor({state:'visible'});
         assert.match(await page.locator('[data-monthly-date]').innerText(),/December 18/);
+        const label=await page.getByText('Featuring Christisch',{exact:true}).boundingBox();
+        const countdown=await page.locator('.monthly-countdown').boundingBox();
+        const particulars=await page.getByRole('heading',{name:'The customary exchange of possessions'}).boundingBox();
+        assert.ok(label.y>=countdown.y+countdown.height && particulars.y>=label.y+label.height);
+        assert.equal(await page.getByText('Featuring Christisch',{exact:true}).evaluate(el=>getComputedStyle(el).color),'rgb(161, 38, 50)');
         await page.clock.setFixedTime(new Date('2026-12-19T01:00:00Z'));
         await page.reload();
         assert.match(await page.locator('[data-monthly-date]').innerText(),/January 15/);
@@ -540,10 +545,17 @@ try{
         assert.ok(parseFloat(await page.locator('section p').first().evaluate(e=>getComputedStyle(e).fontSize))>=16);
       });
       await check(browser,profile,'Club Observances reflows and keeps native keyboard navigation',async page=>{
-        const edition={...history,schemaVersion:3,christischAnnalsRetired:false,
-          observances:[{id:'christisch',heading:'Christisch',cadence:'December',passages:[
-            {id:'fixture',text:'A fictional paragraph for the browser fixture.',sources:[{kind:'attested',fingerprint:'a'.repeat(64)}]}
-          ]}]};
+        const edition={...history,schemaVersion:3,christischAnnalsRetired:true,
+          observances:[
+            ['monthly-observance','The Monthly Stammtisch','Monthly'],
+            ['assembly-observance','Annual Gentlemen’s Assembly','Annual'],
+            ['celebration-of-life-observance','Celebration of Life','Throughout the year'],
+            ['christisch','Christisch','December'],
+          ].map(([id,heading,cadence],index)=>({id,heading,cadence,passages:[
+            {id:'fixture',text:'A fictional paragraph for the browser fixture.',
+              sources:[{kind:'attested',fingerprint:String(index+1).repeat(64)}]}
+          ]}))};
+        await page.clock.setFixedTime(new Date('2026-12-10T15:00:00Z'));
         await page.route('**/history.html',route=>route.fulfill({
           contentType:'text/html; charset=utf-8',body:renderHistory(edition)}));
         const widths=profile.name==='desktop-chromium'?[1280]:[320,390];
@@ -551,9 +563,11 @@ try{
           await page.setViewportSize({width,height:740});
           await page.goto(origin+'/history.html');
           assert.equal(await page.getByRole('heading',{level:1}).innerText(),'Club Observances');
-          assert.equal(await page.locator('.club-observance svg').count(),1);
+          assert.equal(await page.locator('.club-observance svg').count(),4);
           assert.equal(await page.locator('.observances-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>=720?2:1);
           await page.locator('#christisch .observance-next time').waitFor({state:'visible'});
+          assert.deepEqual(await page.locator('.club-observance').evaluateAll(cards=>cards.map(card=>card.id)),
+            ['monthly-observance','christisch','assembly-observance','celebration-of-life-observance']);
           if(width<600){
             await page.locator('.mobile-site-navigation summary').click();
             assert.equal(await page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('link',{name:'Club Observances'}).isVisible(),true);
@@ -575,6 +589,24 @@ try{
           assert.equal(await page.locator('#chapter-traditions').count(),1);
           assert.equal(await page.locator('.history-members img').count(),6);
           await noOverflow(page);
+        }
+        await page.clock.setFixedTime(new Date('2027-01-16T15:00:00Z'));
+        await page.goto(origin+'/history.html#christisch');
+        await page.locator('#christisch .observance-next time').waitFor({state:'visible'});
+        assert.deepEqual(await page.locator('.club-observance').evaluateAll(cards=>cards.map(card=>card.id)),
+          ['assembly-observance','monthly-observance','christisch','celebration-of-life-observance']);
+        const withRetiredEntries=buildPublishedAnnals(entries,approvals,fixtureKey,edition).html;
+        await page.route('**/annals.html',route=>route.fulfill({
+          contentType:'text/html; charset=utf-8',body:withRetiredEntries}));
+        await page.goto(origin+'/annals.html');
+        const legacy='.annal-relocations a';
+        assert.equal(await page.locator(legacy+':visible').count(),0);
+        const ids=await page.locator('.annal-relocations p').evaluateAll(targets=>targets.map(target=>target.id));
+        assert.equal(ids.length,2);
+        for(const id of ids){
+          await page.goto(origin+'/annals.html#'+id);
+          assert.equal(await page.locator(legacy+':visible').count(),1);
+          assert.equal(await page.locator('#'+id+' a').getAttribute('href'),'history.html#christisch');
         }
       });
       await check(browser,profile,'dark preference retains readable euphemism and layout',async page=>{
