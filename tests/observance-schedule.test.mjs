@@ -38,7 +38,12 @@ test('the same confirmed Assembly edition retains notification identities after 
   assert.deepEqual(reminderSchedule('assembly',moved).map(slot=>slot.id),
     reminderSchedule('assembly',assembly).map(slot=>slot.id));
   assert.equal(assemblyOccurrence(calendar.replace('20270205T140000Z','20270231T140000Z')),null);
-  assert.equal(assemblyOccurrence(calendar+'\nDTSTART:20270305T140000Z'),null);
+  assert.equal(assemblyOccurrence(calendar.replace('END:VEVENT','DTSTART:20270305T140000Z\nEND:VEVENT')),null);
+  for (const status of ['TENTATIVE','CANCELLED']) {
+    const notConfirmed = calendar.replace('STATUS:CONFIRMED','STATUS:'+status);
+    assert.equal(assemblyOccurrence(notConfirmed),null);
+    assert.deepEqual(reminderPlan('2027-01-05T14:00:00Z',notConfirmed),[]);
+  }
 });
 
 test('2026 normal Christisch reminder dates are not replayed by the catch-up',()=>{

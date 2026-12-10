@@ -102,7 +102,12 @@ export function monthlySeason(now = new Date()) {
 // The published calendar file is the source for the confirmed one-off Assembly.
 export const assemblyCalendar = 'assembly-2027.ics';
 export function assemblyOccurrence(calendar) {
-  const matches = [...String(calendar).matchAll(/^DTSTART:(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\r?$/gm)];
+  const events = [...String(calendar).matchAll(/^BEGIN:VEVENT\r?\n([\s\S]*?)^END:VEVENT\r?$/gm)];
+  if (events.length !== 1) return null;
+  const event = events[0][1];
+  const statuses = [...event.matchAll(/^STATUS:([A-Z]+)\r?$/gm)];
+  if (statuses.length !== 1 || statuses[0][1] !== 'CONFIRMED') return null;
+  const matches = [...event.matchAll(/^DTSTART:(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z\r?$/gm)];
   if (matches.length !== 1) return null;
   const [year, month, day, hour, minute, second] = matches[0].slice(1).map(Number);
   const start = Date.UTC(year, month - 1, day, hour, minute, second);
@@ -110,7 +115,7 @@ export function assemblyOccurrence(calendar) {
   const local = easternParts(start);
   const timeLabel = (local.hour % 12 || 12) + (local.minute ? ':'+String(local.minute).padStart(2, '0') : '') +
     (local.hour < 12 ? ' a.m. ET' : ' p.m. ET');
-  const editions = [...String(calendar).matchAll(/^UID:assembly-(20\d\d)@stammtischbrewery\.com\r?$/gm)];
+  const editions = [...event.matchAll(/^UID:assembly-(20\d\d)@stammtischbrewery\.com\r?$/gm)];
   if (editions.length !== 1) return null;
   return {...formatOccurrence(local, start, timeLabel), edition: Number(editions[0][1])};
 }
