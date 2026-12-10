@@ -49,6 +49,19 @@
             }
           ],
           "text": "Several of the Club’s observances owe their existence to a suggestion originally advanced for no more solemn purpose than the diversion of the company. The company, finding the suggestion agreeable, would then bestow upon it rather more attention than the occasion strictly warranted."
+        },
+        {
+          "id": "christisch-v1",
+          "sources": [
+            {
+              "digest": "fbd9d1485454f5396cf59f683922069ab3632d967368e3665a784f826b62c7bd",
+              "entryId": "annal-f463f9566e3d9c3fe09465de",
+              "kind": "annal",
+              "label": "Supporting Annals entry",
+              "portrait": null
+            }
+          ],
+          "text": "Among the customs that took hold is Christisch, the December exchange of possessions for which their owners have little further use."
         }
       ]
     },
@@ -73,7 +86,101 @@
       ]
     }
   ],
-  "revision": 3,
-  "schemaVersion": 2,
-  "updatedAt": "2026-11-22T04:44:18.440Z"
+  "christischAnnalsRetired": false,
+  "observances": [
+    {
+      "cadence": "Third Friday",
+      "heading": "The Monthly Stammtisch",
+      "id": "monthly-observance",
+      "passages": [
+        {
+          "id": "opening",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "monthly-stammtisch"
+            }
+          ],
+          "text": "The company assembles on the third Friday of each month at eight o’clock, Toronto time. The calendar, at least, has been relieved of further deliberation."
+        }
+      ]
+    },
+    {
+      "cadence": "Annual",
+      "heading": "Annual Gentlemen’s Assembly",
+      "id": "assembly-observance",
+      "passages": [
+        {
+          "id": "opening",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "huntsville-assembly"
+            }
+          ],
+          "text": "Once a year the company assembles away from its usual quarters, generally at a cottage. A change of premises does not require a reduction in ceremony."
+        }
+      ]
+    },
+    {
+      "cadence": "Throughout the year",
+      "heading": "Celebration of Life",
+      "id": "celebration-of-life-observance",
+      "passages": [
+        {
+          "id": "opening",
+          "sources": [
+            {
+              "kind": "record",
+              "ref": "remembrance-speech"
+            }
+          ],
+          "text": "The Club maintains a competition of celebrity selections and a record of remembrance for those who have died. The competition has its own rules and register."
+        }
+      ]
+    },
+    {
+      "cadence": "December",
+      "heading": "Christisch",
+      "id": "christisch",
+      "passages": [
+        {
+          "id": "gifts",
+          "sources": [
+            {
+              "digest": "fbd9d1485454f5396cf59f683922069ab3632d967368e3665a784f826b62c7bd",
+              "entryId": "annal-f463f9566e3d9c3fe09465de",
+              "kind": "annal",
+              "label": "Supporting Annals entry",
+              "portrait": null
+            },
+            {
+              "digest": "38686f2eb6f1fad625699b943d7f257be08533e7f7458ad0aa9902f8126dea36",
+              "entryId": "annal-a06c2f00b4c2f22b0c5e0eac",
+              "kind": "annal",
+              "label": "Supporting Annals entry",
+              "portrait": null
+            }
+          ],
+          "text": "Each member brings a wrapped article from his own possessions for which he has little further use, but another member might."
+        },
+        {
+          "id": "exchange",
+          "sources": [
+            {
+              "digest": "38686f2eb6f1fad625699b943d7f257be08533e7f7458ad0aa9902f8126dea36",
+              "entryId": "annal-a06c2f00b4c2f22b0c5e0eac",
+              "kind": "annal",
+              "label": "Supporting Annals entry",
+              "portrait": null
+            }
+          ],
+          "text": "Gifts are opened in turn; a member may open a wrapped gift or take one already opened. The permitted expenditure is precisely $0.00."
+        }
+      ]
+    }
+  ],
+  "revision": 4,
+  "schemaVersion": 3,
+  "updatedAt": "2026-12-10T12:57:53.846Z"
 }
