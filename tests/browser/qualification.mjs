@@ -339,6 +339,7 @@ try{
         assert.equal(await source.isVisible(),false);
       });
       await check(browser,profile,'monthly-first homepage and discoverable site navigation',async page=>{
+        await page.clock.setFixedTime(new Date('2026-10-12T15:00:00Z'));
         await page.goto(origin+'/index.html');
         const hero=page.locator('main > section.monthly-hero');
         assert.equal(await hero.getAttribute('id'),'monthly-stammtisch');
