@@ -151,19 +151,33 @@ const nextDateProviders = {
   christisch: now => christischOccurrence(now),
 };
 function mountDates(root) {
+  const cards = [...root.querySelectorAll('.club-observance')];
+  let firstUpdate = true;
   const update = async () => {
     const now = new Date();
-    for (const card of root.querySelectorAll('.club-observance')) {
+    const dated = await Promise.all(cards.map(async card => {
+      const provider = Object.hasOwn(nextDateProviders, card.id) && nextDateProviders[card.id];
+      return {card, next: provider ? await provider(now) : null};
+    }));
+    dated.sort((a, b) =>
+      Number(a.card.id === 'celebration-of-life-observance') - Number(b.card.id === 'celebration-of-life-observance') ||
+      (a.next?.start ?? Number.MAX_VALUE) - (b.next?.start ?? Number.MAX_VALUE));
+    const target = firstUpdate && root.querySelector(':target');
+    firstUpdate = false;
+    const focused = document.activeElement;
+    dated.forEach(({card, next}, index) => {
+      if (root.children[index] !== card) root.insertBefore(card, root.children[index]);
       const dateLine = card.querySelector('.observance-next');
-      const getOccurrence = Object.hasOwn(nextDateProviders, card.id) && nextDateProviders[card.id];
-      if (!dateLine || !getOccurrence) continue;
-      const next = await getOccurrence(now);
+      if (!dateLine) return;
       dateLine.hidden = !next;
-      if (!next) continue;
-      const time = dateLine.querySelector('time');
-      time.dateTime = new Date(next.start).toISOString();
-      time.textContent = next.displayDate+' · '+next.timeLabel;
-    }
+      if (next) {
+        const time = dateLine.querySelector('time');
+        time.dateTime = new Date(next.start).toISOString();
+        time.textContent = next.displayDate+' · '+next.timeLabel;
+      }
+    });
+    if (root.contains(focused) && document.activeElement !== focused) focused.focus({preventScroll: true});
+    if (target) target.scrollIntoView();
   };
   update();
   const timer = setInterval(update, 60_000);
