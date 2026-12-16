@@ -92,7 +92,7 @@ function verifyAttestedChanges(current,document,attestations){
     return passages.length?[{...section,passages}]:[];
   });
   const rest=value=>({chapters:strip(value.chapters),observances:strip(value.observances||[]),
-    christischAnnalsRetired:value.christischAnnalsRetired});
+    christischAnnalsRetired:value.christischAnnalsRetired,annalsRelocations:value.annalsRelocations});
   if(current.schemaVersion!==3||historyDigest(rest(current))!==historyDigest(rest(document)))
     throw Error('Source-attested revision would change unrelated content');
 }
@@ -101,9 +101,19 @@ function verifyDestinationTransition(current,document){
   const {chapters,observances,christischAnnalsRetired}=document;
   if(current.schemaVersion!==3){
     const approved=History.openingObservances(current,historyDigest);
-    if(christischAnnalsRetired||historyDigest({chapters,observances})!==historyDigest(approved))
+    if(christischAnnalsRetired||document.annalsRelocations||historyDigest({chapters,observances})!==historyDigest(approved))
       throw Error('The combined opening differs from its approved treatments');
     return;
+  }
+  const before=current.annalsRelocations||[], after=document.annalsRelocations||[];
+  if(historyDigest(before)!==historyDigest(after)){
+    const next=after[before.length];
+    const target=next&&current.observances.find(o=>o.id===next.target);
+    if(after.length!==before.length+1||historyDigest(after.slice(0,-1))!==historyDigest(before)||
+      !target?.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.entryId===next.entryId&&s.digest===next.digest))||
+      christischAnnalsRetired!==current.christischAnnalsRetired||
+      historyDigest({chapters,observances})!==historyDigest({chapters:current.chapters,observances:current.observances}))
+      throw Error('Annals relocation requires its previously published Observance and exact source');
   }
   if(current.christischAnnalsRetired===christischAnnalsRetired)return;
   const approved=History.christischTreatments();

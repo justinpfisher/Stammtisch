@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { applyHistoryRevision, emptyHistory, historyDigest, renderHistory } from '../scripts/annals/HistoryPublisher.mjs';
 import { historyBacklinks, subtractStaleHistory } from '../scripts/annals/BoundHistory.mjs';
 import History from '../scripts/annals/HistoryCore.js';
-import { contentDigest } from '../scripts/annals/ApprovedRenderer.mjs';
+import { buildPublishedAnnals, contentDigest } from '../scripts/annals/ApprovedRenderer.mjs';
 
 const modules=['PilotCore.js','ProductionCore.js','AutoCore.js','Production.gs','HistoryProduction.gs']
   .map(name=>[name,readFileSync(new URL('../scripts/annals/'+name,import.meta.url),'utf8')]);
@@ -496,4 +496,71 @@ test('the short Club account replaces the exact second edition through the same 
   assert.equal(serial(saved),serial({...ledger,chapters:doc.chapters}));
   assert.throws(()=>c.annalsPublishHistoryEditorial('owner',preview.previewDigest,true),/exact reconciled opening edition/);
   assert.equal(f.events.length,1);
+});
+
+test('a published Observance is verified before its exact old card can be retired',()=>{
+  const f=observancesFixture(), c=f.c;
+  for(const stage of [false,true]){
+    const p=c.annalsPreviewClubObservances('owner',stage);
+    assert.ok(c.annalsPublishClubObservances('owner',stage,p.previewDigest,true).dispatchAccepted);
+    f.accept();
+    assert.equal(c.annalsReconcileHistory('owner').verified,true);
+  }
+  const entryId='annal-'+'a'.repeat(24);
+  const clone=JSON.parse(JSON.stringify(f.publicRecords.entries[0]));
+  const entry={...clone,id:entryId,title:'Fictional Wednesday custom'};
+  const template=f.publicRecords.approvals[0], digest=contentDigest(entry);
+  const {signature,...fields}=template;
+  const unsigned={...fields,entryId,contentSha256:digest};
+  const publicKey=f.props.ANNALS_PUBLISH_SIGNING_KEY;
+  const approval={...unsigned,signature:createHmac('sha256',publicKey).update(serial({entry,approval:unsigned})).digest('hex')};
+  const originalFolder=f.folders.values().next().value;
+  const id=entryId.slice(6)+'0'.repeat(40);
+  const files=new Map(originalFolder.files);
+  files.set('source-private.json',{...files.get('source-private.json'),sourceId:id});
+  files.set('approval-private.json',{...files.get('approval-private.json'),entry,publication:approval});
+  f.folders.set(id,{getName:()=>id,files});
+  f.publicRecords.entries.push(entry);
+  f.publicRecords.approvals.push(approval);
+  const priorRead=c.annalsHistoryReadPublic_;
+  const card='<article class="annal-entry" id="'+entryId+'"';
+  c.annalsHistoryReadPublic_=url=>priorRead(url)+(url.endsWith('/annals.html')?card+'></article>':'');
+  const archive=JSON.stringify(f.publicRecords);
+  const relocation={entryId,digest,target:'observance-fictional-weekday-custom'};
+  const oldSource={kind:'annal',entryId,digest,label:'Supporting Annals entry',portrait:null};
+  const observance={id:relocation.target,heading:'A Wednesday custom',cadence:'Wednesdays',
+    passages:[{id:'opening',text:'On Wednesdays the company often shares a cheerful thought.',sources:[oldSource]}]};
+  c.AnnalsHistory={...c.AnnalsHistory,joyUp:relocation,joyUpObservance:()=>observance};
+  c.annalsHistoryPublicEdition_=()=>true;
+  c.annalsDraftRecoveryVerifiedLive_=()=>true;
+  c.annalsReviewedDestinationRecovery_=(folder)=>folder.files.get('source-private.json');
+  c.annalsConsentRegistry_=()=>({members:{}});
+  assert.throws(()=>c.annalsPreviewClubObservances('owner','retire-joy-up'),/live replacement/);
+  const copy=c.annalsPreviewClubObservances('owner','joy-up');
+  assert.ok(c.annalsPublishClubObservances('owner','joy-up',copy.previewDigest,true).dispatchAccepted);
+  assert.throws(()=>c.annalsPreviewClubObservances('owner','retire-joy-up'),/Reconcile the prior/);
+  const replacement=f.accept();
+  assert.equal(replacement.annalsRelocations,undefined);
+  assert.equal(c.annalsReconcileHistory('owner').verified,true);
+  const retire=c.annalsPreviewClubObservances('owner','retire-joy-up');
+  assert.throws(()=>c.annalsPublishClubObservances('owner','retire-joy-up',copy.previewDigest,true),/preview changed/);
+  assert.ok(c.annalsPublishClubObservances('owner','retire-joy-up',retire.previewDigest,true).dispatchAccepted);
+  const retired=f.accept();
+  assert.equal(c.annalsReconcileHistory('owner').verified,true);
+  assert.equal(serial(retired.annalsRelocations),serial([relocation]));
+  assert.equal(serial(retired.observances),serial(replacement.observances));
+  const render=document=>buildPublishedAnnals(f.publicRecords.entries,f.publicRecords.approvals,publicKey,document).html;
+  const legacy=f.publicRecords.approvals[0];
+  assert.throws(()=>render({...retired,annalsRelocations:[{
+    entryId:legacy.entryId,digest:legacy.contentSha256,target:'christisch'
+  }]}),/Invalid Annals relocation/);
+  assert.ok(render(replacement).includes(card));
+  assert.ok(!render(retired).includes(card));
+  assert.ok(render(retired).includes('href="history.html#'+relocation.target+'"'));
+  const withdrawn={...retired,observances:retired.observances.filter(o=>o.id!==relocation.target)};
+  assert.ok(!render(withdrawn).includes(card));
+  assert.ok(!render(withdrawn).includes('href="history.html#'+relocation.target+'"'));
+  assert.equal(JSON.stringify(f.publicRecords),archive);
+  assert.throws(()=>c.annalsPreviewClubObservances('owner','retire-joy-up'),/already recorded/);
+  assert.equal(f.events.length,4);
 });

@@ -295,25 +295,43 @@ test('a privately archived contribution reaches a terminal receipt without any d
   assert.equal(f.providerRequests.length,1);
 });
 
-test('an invalid History target keeps the eligible original Annals text and a private cause',()=>{
+test('an invalid History target records the private failure without an Annals fallback',()=>{
   const f=destinationFixture(), span='The company records one agreeable observation on Wednesdays.';
-  const item=f.draft(span,{annals:true,integrations:[{...editorialHistory(span),target:'club_history',cadence:'Weekly'}]});
-  const stored=item.files.get('ai-response-private.json');
-  assert.deepEqual(plain(stored.destinationValidation),
+  const item=f.add(0,{span,excerpt:span,category:'club_history',narrative:null});
+  item.raw.destinationPlan={annals:true,integrations:[{...editorialHistory(span),target:'club_history',cadence:'Weekly'}]};
+  assert.throws(()=>f.assess(item),/AI attempt held/);
+  assert.deepEqual(plain(item.files.get('ai-response-private.json').destinationValidation),
     {operation:'validate_destination_plan',reason:'invalid_history_chapter'});
-  assert.equal(stored.destinationAssessmentSignature,undefined);
-  const draft=item.files.get('draft-private.json');
-  assert.equal(draft.destinationPlan,undefined);
-  assert.equal(draft.historyNarrative,undefined);
-  assert.equal(f.cx.AnnalsAuto.propose(item.source,draft,item.id,null).entry.summary,span);
-  assert.equal(f.route(item),true);
-  assert.equal(f.calls.annals,1);
+  assert.equal(item.files.has('draft-private.json'),false);
+  assert.equal(f.calls.annals,0);
   assert.equal(f.events.length,0);
   assert.equal(f.providerRequests.length,1);
-  assert.deepEqual(f.calls.mail,[]);
   const branches=f.providerRequests[0].text.format.schema.properties.destinationPlan.properties.integrations.items.anyOf;
   assert.deepEqual(branches[0].properties.target.enum,['origins','gatherings','assemblies','traditions']);
   assert.deepEqual(branches[0].properties.cadence.enum,['']);
+});
+
+test('a single informal weekday practice does not also create an Annals card',()=>{
+  const f=destinationFixture(), span='We often share a Bright Note each Wednesday.';
+  const op={destination:'observance',target:'observance-bright-note',heading:'Bright Note',
+    cadence:'each Wednesday',field:'excerpt',span};
+  const item=f.draft(span,{annals:true,integrations:[op]});
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.annals,0);
+  assert.equal(f.events.length,1);
+  assert.ok(f.events[0].client_payload.document.observances.some(o=>o.id===op.target));
+});
+
+test('ordinary episodic recollections and recipes keep their independent Annals route',()=>{
+  const f=destinationFixture(), route=f.cx.AnnalsProduction.requiresEditorialDestination;
+  assert.equal(route({subject:'Club tradition',excerpt:'Club members often share a Bright Note each Wednesday.'},'club_history'),true);
+  assert.equal(route({subject:'Club tradition',excerpt:'Club members often share a Bright Note each Wednesday. It is a cheerful practice.'},'club_history'),true);
+  assert.equal(route({subject:'A Bright Note',excerpt:'Every Wednesday the company shares a Bright Note.'},'club_history'),true);
+  assert.equal(route({subject:'The monthly gathering',excerpt:'The monthly gathering happened yesterday.'},'club_history'),false);
+  assert.equal(route({subject:'Club origins',excerpt:'The Club began with monthly dinners.'},'club_history'),true);
+  assert.equal(route({subject:'One dinner',excerpt:'Last Wednesday the Club shared a toast before dinner.'},'club_history'),false);
+  assert.equal(route({subject:'Club tradition',excerpt:'Club members often share a Bright Note each Wednesday. Last Wednesday the Club shared a toast.'},'club_history'),false);
+  assert.equal(route({subject:'Club tradition',excerpt:'Club members often make this drink each Wednesday.'},'cocktail'),false);
 });
 
 test('a malformed destination never promotes private wording or an unreviewed photo',()=>{
@@ -326,10 +344,9 @@ test('a malformed destination never promotes private wording or an unreviewed ph
     if (variant==='photo') item.source.attachmentManifest.items=[{accepted:true}];
     if (variant==='risk') item.raw.riskFlags=['private_context'];
     if (variant==='revoked') item.member.autoPublication.status='revoked';
+
     if (variant==='revoked') {
-      // Current revocation disqualifies even a preserved, otherwise safe draft.
-      const draft=plain(f.cx.AnnalsProduction.inspectDestinationResponse(completion(item.raw),false).draft);
-      assert.equal(f.cx.annalsOriginalTextDestinationFallback_(item.source,item.id,draft),null);
+      assert.equal(f.cx.AnnalsProduction.inspectDestinationResponse(completion(item.raw),false).draft,null);
       continue;
     }
     assert.throws(()=>f.assess(item),/AI attempt held/);

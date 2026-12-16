@@ -1966,7 +1966,7 @@ test('scheduled recovery keeps the existing notices for pending or unverifiable 
   assert.deepEqual(legacy.messages.map(m=>m.to),[]);
 });
 
-test('the scheduled queue recovers a previously rejected destination without another provider call or dispatch',()=>{
+test('the scheduled queue retains a rejected destination and only verifies a separately approved publication',()=>{
   const id='a'.repeat(64);
   function setup() {
     const x=mock(), {context,folder,files,root,props}=x;
@@ -2011,30 +2011,28 @@ test('the scheduled queue recovers a previously rejected destination without ano
   }
   const x=setup();
   const old=x.files.get('ai-response-private.json').getBlob().getDataAsString();
-  assert.equal(x.context.annalsResumeConsentedDrafts_(2),1);
   assert.equal(x.context.annalsResumeConsentedDrafts_(2),0);
-  assert.equal(x.dispatches.length,1);
-  assert.equal(x.dispatches[0].summary,x.source.source.excerpt);
-  assert.equal(x.dispatches[0].title,x.source.source.subject);
+  assert.equal(x.context.annalsResumeConsentedDrafts_(2),0);
+  assert.equal(x.dispatches.length,0);
   assert.equal(x.files.get('ai-response-private.json').getBlob().getDataAsString(),old);
-  assert.equal(JSON.parse(x.files.get('draft-recovery-private.json').getBlob().getDataAsString()).reason,
-    'invalid_history_chapter');
+  assert.equal(x.files.has('draft-private.json'),false);
   assert.equal(x.calls.ai,0);
-  for (const change of [
-    x=>x.put('publication-dispatch-private.json',{state:'unknown_no_retry'}),
-    x=>x.put('review-private.json',{state:'pending'}),
-    x=>x.put('draft-recovery-private.json',{operation:'validate_destination_plan',responseSha256:'d'.repeat(64)}),
-    x=>x.context.annalsOrdinaryPublicationAllowed_=()=>false,
-    x=>x.files.get('source-private.json').setContent(JSON.stringify({
-      ...x.source,source:{...x.source.source,excerpt:'Changed fictional source.'}}))
-  ]) {
-    const held=setup();
-    change(held);
-    assert.equal(held.context.annalsResumeConsentedDrafts_(2),0);
-    assert.equal(held.files.has('draft-private.json'),false);
-    assert.equal(held.dispatches.length,0);
-    assert.equal(held.calls.ai,0);
-  }
+
+  const legacy=setup();
+  const evidence=JSON.parse(legacy.files.get('ai-response-private.json').getBlob().getDataAsString());
+  evidence.destinationValidation={operation:'validate_destination_plan',reason:'invalid_history_chapter'};
+  legacy.files.get('ai-response-private.json').setContent(JSON.stringify(evidence));
+  legacy.put('draft-private.json',{...candidate(),category:'club_history'});
+  assert.equal(legacy.context.annalsAutoPublishCandidate_(id,false),false);
+  assert.equal(legacy.dispatches.length,0);
+  assert.equal(legacy.calls.ai,0);
+
+  const interrupted=setup();
+  interrupted.put('draft-recovery-private.json',{operation:'validate_destination_plan',reason:'invalid_history_chapter'});
+  interrupted.put('draft-private.json',{...candidate(),category:'club_history'});
+  assert.equal(interrupted.context.annalsAutoPublishCandidate_(id,false),false);
+  assert.equal(interrupted.dispatches.length,0);
+  assert.equal(interrupted.calls.ai,0);
 
   const reviewed=setup();
   const reviewedSource=reviewed.source.source;

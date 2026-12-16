@@ -69,11 +69,18 @@ in the existing journal for reconciliation.
 
 The one-shot assessment can propose Annals, Observances, History or private retention.
 History targets are chapter IDs and carry no heading or cadence. Each integration needs
-an exact source sentence and current standing rights. If a completed response contains a
-malformed integration, an independently eligible plain-text Annals entry can still use the
-screened original when the assessment selected Annals and the source permits it. The
-scheduled scan can recover the same case from a previously retained response. Keep the
-original, provider attempt and response intact. No second provider request is needed.
+an exact source sentence and current standing rights. A malformed destination plan
+retains its original source, provider response and validation reason for the owner.
+It creates no publishable draft or default Annals route. A previously saved fallback
+cannot publish from the rejected plan. Keep the original provider attempt; a technical
+hold does not authorize a second call.
+
+For a misplaced published entry with an approved Observances correction, first
+publish the source-bound replacement through the existing owner desk and signer.
+Verify the exact served History edition and replacement. Then publish the separate
+retirement stage, retaining the signed Annals evidence and private records. The
+old public fragment may point to the live replacement. Both stages are corrections
+to an existing contribution and do not send another confirmation.
 
 An integration-only response that cannot be grounded belongs in the owner's existing
 exception queue. An archive-only receipt ends processing quietly. Technical validation,

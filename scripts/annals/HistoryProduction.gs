@@ -527,20 +527,65 @@ function annalsClubObservancesCandidate_(retire){
   return {state:state,stage:stage,digest:hash({base:state.digest,stage:stage,custody:custody})};
 }
 
-function annalsPreviewClubObservances(nonce,retire){
+function annalsJoyUpStage_(retire){
+  var state=annalsBoundMaintenanceState_(false), current=state.current, serial=AnnalsProduction.serial;
+  var hash=function(value){return annalsHash_(serial(value));};
+  if(current.schemaVersion!==3||!current.christischAnnalsRetired||!annalsHistoryPublicEdition_(state)||
+     annalsHistoryReadPublic_('https://stammtischbrewery.com/history.html')!==AnnalsPublicDisplay.historyPage(current)+'\n')
+    throw new Error('The exact signed Observances predecessor must be live');
+  var relocation=AnnalsHistory.joyUp, stage=annalsHistoryLedgerProjection_(current);
+  var rows=annalsHistoryArchiveRows_(annalsOpeningArchive_());
+  var entry=rows&&rows.entries.get(relocation.entryId), approval=rows&&rows.approvals.get(relocation.entryId);
+  var key=annalsProps_().getProperty('ANNALS_PUBLISH_SIGNING_KEY')||'';
+  var folder=annalsHistoryArchiveFolder_(relocation.entryId);
+  var saved=folder&&annalsRead_(folder,'approval-private.json');
+  var source=saved&&annalsReviewedDestinationRecovery_(folder,folder.getName(),saved);
+  if(!entry||!approval||approval.contentSha256!==relocation.digest||!annalsHistoryArchiveApproval_(entry,approval,key)||
+     !source||serial(saved.entry)!==serial(entry)||serial(saved.publication)!==serial(approval)||
+     !annalsDraftRecoveryVerifiedLive_(folder,folder.getName()))
+    throw new Error('The exact signed contribution and current private source custody must be verified');
+  annalsOrdinarySourceGate_(source);
+  var replacement=AnnalsHistory.joyUpObservance();
+  var previous=stage.observances.find(o=>o.id===replacement.id);
+  var relocations=stage.annalsRelocations||[];
+  if(relocations.some(r=>r.entryId===relocation.entryId))
+    throw new Error('The Tuesday Joy Up relocation is already recorded');
+  if(retire){
+    if(!previous||hash(previous)!==hash(replacement)||
+       !annalsHistoryReadPublic_('https://stammtischbrewery.com/annals.html').includes('<article class="annal-entry" id="'+relocation.entryId+'"'))
+      throw new Error('Verify the exact live replacement and predecessor Annals card before retirement');
+    stage.annalsRelocations=relocations.concat([relocation]);
+  }else{
+    if(previous||stage.observances.length>=40)throw new Error('The Tuesday Joy Up target is already present or unavailable');
+    stage.observances=stage.observances.concat([replacement]);
+  }
+  var digest=hash({base:state.digest,stage:stage,source:hash(source),approval:approval,
+    grant:annalsConsentRegistry_().members[source.source.sender.toLowerCase()]});
+  return {state:state,stage:stage,digest:digest};
+}
+
+function annalsCheckedClubObservancesStage_(selection){
+  if(selection==='joy-up')return annalsJoyUpStage_(false);
+  if(selection==='retire-joy-up')return annalsJoyUpStage_(true);
+  if(selection===false||selection===true)return annalsClubObservancesCandidate_(selection);
+  throw new Error('Choose an available Club Observances stage');
+}
+
+function annalsPreviewClubObservances(nonce,selection){
   return annalsUiCall_(nonce,function(){return annalsLocked_(function(){
-    var candidate=annalsClubObservancesCandidate_(retire===true);
+    var candidate=annalsCheckedClubObservancesStage_(selection);
     return {stage:candidate.stage,previewDigest:candidate.digest};
   });});
 }
-function annalsPublishClubObservances(nonce,retire,expectedDigest,confirmed){
+
+function annalsPublishClubObservances(nonce,selection,expectedDigest,confirmed){
   return annalsUiCall_(nonce,function(){return annalsLocked_(function(){
     if(confirmed!==true)throw new Error('Confirm the exact Club Observances preview');
-    var candidate=annalsClubObservancesCandidate_(retire===true);
+    var candidate=annalsCheckedClubObservancesStage_(selection);
     if(expectedDigest!==candidate.digest)throw new Error('Club Observances preview changed');
     var state=candidate.state, stage=candidate.stage;
     return annalsDispatchHistoryRevision_(state.root,null,{
-      operation:retire===true?'retire-christisch-annals-cards':'open-club-observances',
+      operation:selection===true?'retire-christisch-annals-cards':selection===false?'open-club-observances':selection,
       observancesEvidenceSha256:candidate.digest, destinations:annalsHistoryDestinationFields_(stage),
       boundLedger:Object.assign({},state.ledger,stage)
     },3,stage.chapters,state.current.schemaVersion,state.current.revision);
@@ -824,8 +869,10 @@ function annalsHistoryVerifiedOvertake_(pending,live){
   return chain;
 }
 function annalsHistoryDestinationFields_(edition){
-  return Object.prototype.hasOwnProperty.call(edition,'observances')?
-    {observances:edition.observances,christischAnnalsRetired:edition.christischAnnalsRetired}:{};
+  if(!Object.prototype.hasOwnProperty.call(edition,'observances'))return {};
+  var fields={observances:edition.observances,christischAnnalsRetired:edition.christischAnnalsRetired};
+  if(edition.annalsRelocations!==undefined)fields.annalsRelocations=edition.annalsRelocations;
+  return fields;
 }
 function annalsHistoryLedgerProjection_(edition){
   return Object.assign({chapters:edition.chapters},annalsHistoryDestinationFields_(edition));

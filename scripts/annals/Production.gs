@@ -865,18 +865,6 @@ function annalsDraftRecoveryVerifiedLive_(folder, id) {
       AnnalsProduction.serial(proof) === AnnalsProduction.serial(saved.publication);
   } catch (ignored) { return false; } // An unreadable receipt cannot suppress a notice.
 }
-function annalsOriginalTextDestinationFallback_(source,id,draft) {
-  if (!draft || !['club_history','monthly_gathering','assembly','artefact','miscellany'].includes(draft.category) ||
-      draft.riskFlags.length || !['anecdote','description','other'].includes(draft.interpretation.intent) ||
-      !source.attachmentManifest || !Array.isArray(source.attachmentManifest.items) ||
-      source.attachmentManifest.items.length || !annalsOrdinaryPublicationAllowed_(source)) return null;
-  var original=source.source, text=original.subject+'\n'+original.excerpt;
-  if (/\b(?:private|off the record|between us|for your eyes only|archive only|internal only|not for (?:publication|the website|sharing)|(?:do not|don't|don’t|never|please avoid) (?:publish|post|share|circulate))\b/i.test(text)) return null;
-  if (/\b(?:only|exclusively|solely)\s+(?:in|on|for)\s+(?:the\s+)?(?:club\s+)?(?:history|observances)\b|\b(?:history|observances)\s+(?:only|exclusively|solely)\b|\b(?:no|not (?:for|in)|leave (?:it|this) out of)\s+(?:the\s+)?annals\b/i.test(text)) return null;
-  // The ordinary policy publishes screened text from the original, and never a
-  // rejected integration, model summary, quote, inferred date or image.
-  return AnnalsAuto.propose(source,draft,id,null).eligible ? draft : null;
-}
 function annalsRetainedDestinationFailure_(folder,id,source) {
   if (!source || source.sourceId!==id || (source.attachmentManifest||{}).items?.length!==0) return null;
   var outcome=annalsRead_(folder,'ai-outcome-private.json');
@@ -896,26 +884,6 @@ function annalsRetainedDestinationFailure_(folder,id,source) {
   try { assessment=AnnalsProduction.inspectDestinationResponse(JSON.parse(evidence.responseText),false); }
   catch (ignored) { return null; } // A different draft failure is outside this recovery.
   return assessment.destinationError ? {assessment:assessment,attempt:attempt,evidence:evidence} : null;
-}
-function annalsRecoverRetainedDestinationDraft_(folder,id,source) {
-  var failure=annalsRetainedDestinationFailure_(folder,id,source);
-  if (!failure || ['review-private.json','history-review-private.json','auto-decision-private.json','approval-private.json',
-      'publication-dispatch-private.json','destination-disposition-private.json','removal-private.json'].some(function(name){
-        return annalsFile_(folder,name);
-      })) return false;
-  var assessment=failure.assessment;
-  var draft=annalsOriginalTextDestinationFallback_(source,id,assessment.draft);
-  if (!draft) return false;
-  var recovery={
-    operation:'validate_destination_plan', reason:assessment.destinationError,
-    sourceSha256:annalsHash_(AnnalsProduction.serial(source)),
-    requestSha256:failure.attempt.historyRequestSha256, responseSha256:annalsHash_(failure.evidence.responseText)
-  };
-  var prior=annalsRead_(folder,'draft-recovery-private.json');
-  if (prior && !Object.keys(recovery).every(function(key){return prior[key]===recovery[key];})) return false;
-  if (!prior) annalsWriteOnce_(folder,'draft-recovery-private.json',Object.assign({at:new Date().toISOString()},recovery));
-  annalsWriteOnce_(folder,'draft-private.json',draft);
-  return true;
 }
 function annalsReviewedDestinationRecovery_(folder,id,saved) {
   if (!saved.entry || saved.entry.id!=='annal-'+id.slice(0,24) || saved.approvalMode!==undefined ||
@@ -976,15 +944,6 @@ function annalsResumeConsentedDrafts_(limit) {
     // A fresh legitimate submission has one normal processing hour before
     // a persistent pre-draft hold needs the owner's attention.
     var hasAttempt=!!annalsFile_(folder,'ai-attempt-private.json');
-    if (hasAttempt) {
-      try {
-        if (annalsRecoverRetainedDestinationDraft_(folder,id,source)) {
-          annalsAutoAttemptSafe_(folder,id,undefined,source);
-          done++;
-          continue;
-        }
-      } catch (ignored) { /* A private read can recover on a later ordinary pass. */ }
-    }
     var preDraftHold = hasAttempt ? 'incomplete_ai_attempt' :
       source.senderAuthenticated !== true ? 'sender_unverified' :
       !annalsOrdinaryAiAllowed_(source) ? 'standing_permission_missing' :
@@ -1536,8 +1495,7 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
           var assessment=AnnalsProduction.inspectDestinationResponse(returned,images.length>0);
           destinationError=assessment.destinationError;
           if (destinationError) evidence.destinationValidation={operation:'validate_destination_plan',reason:destinationError};
-          candidate=destinationError ?
-            annalsOriginalTextDestinationFallback_(source,id,assessment.draft) : assessment.draft;
+          candidate=assessment.draft;
         } else candidate=AnnalsProduction.response(returned,images.length>0);
       }
       catch(ignored) { /* Archive the exact response before reporting the hold. */ }
@@ -1651,6 +1609,7 @@ function annalsNotifyDraftReady_(folder,preDraftReason,ownerOnly) {
     incomplete_ai_attempt:'a previously reserved AI attempt has no completed usable draft',
     standing_permission_missing:'a current standing permission is missing or revoked',
     private_source_review:'the text cannot safely proceed to automatic drafting',
+    editorial_destination_required:'the contribution describes an ongoing practice or Club development and has no verified standalone Annals route',
     editorial_destination_unverified:'one proposed History or Observances destination needs source comparison',
     image_or_source_review:'the text requires an image or missing original-source detail',
     sender_unverified:'the sender could not be authenticated',
@@ -2084,6 +2043,12 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery, prepared) {
     source.source.sourceTruncated || source.source.subjectTruncated || source.source.excerptTruncated ||
       Date.parse(source.source.receivedAt) < Date.parse(p.getProperty('ANNALS_ACTIVATED_AT'))) return false;
   if(draft.destinationPlan!==undefined&&(!prepared||draft.destinationPlan.annals!==true))return false;
+  if (AnnalsProduction.requiresEditorialDestination(source.source,draft.category) ||
+      draft.destinationPlan===undefined && (annalsFile_(folder,'draft-recovery-private.json') ||
+        (annalsRead_(folder,'ai-response-private.json')||{}).destinationValidation)) {
+    annalsNotifyDraftReady_(folder,'editorial_destination_required',true);
+    return false;
+  }
   var speakerPermission = draft.category === 'quotation' ?
     annalsQuoteSpeakerPermission_(source,draft) : null;
   var originalDecision = AnnalsAuto.propose(source, draft, id, speakerPermission), derivative = null;
