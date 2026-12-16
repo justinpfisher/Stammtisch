@@ -277,7 +277,24 @@ async function ownerReadback(buttonId,resultId,method,...args){
     say(error.message);
   }finally{button.disabled=false;}
 }
-function attemptMessage(outcome){const messages={network_error:'The request could not reach the AI provider.',provider_response_error:'The provider response could not be read.',invalid_response:'The provider response did not pass validation.',private_storage_error:'The private draft could not be saved.'};let message=messages[outcome&&outcome.reason]||'The AI attempt was interrupted or held.';if(outcome&&outcome.reason==='provider_http_error')message='The AI provider returned HTTP '+(Number.isInteger(outcome.httpStatus)?outcome.httpStatus:'error')+'.';return message+' No automatic retry will spend more.';}
+function attemptMessage(outcome){
+  const messages={
+    network_error:'The request ended without a definite provider response.',
+    provider_response_error:'The provider response status could not be read.',
+    invalid_response:'The provider response did not pass draft validation.',
+    invalid_history_chapter:'The destination plan named an unsupported History chapter.',
+    unexpected_history_metadata:'The destination plan supplied a heading or cadence for a History chapter.',
+    invalid_observance_target:'The destination plan named an invalid Observance target.',
+    invalid_destination_plan:'The destination plan did not match the publication contract.',
+    provider_response_too_large:'The response exceeded the private retention limit.',
+    response_evidence_unavailable:'The provider response could not be saved privately.',
+    private_storage_error:'The validated draft could not be saved privately.'
+  };
+  let message=messages[outcome?.reason]||'The AI attempt was interrupted or held.';
+  if(outcome?.reason==='provider_http_error')
+    message='The AI provider returned HTTP '+(Number.isInteger(outcome.httpStatus)?outcome.httpStatus:'error')+'.';
+  return message+' The original and any retained response are available for review without another request.';
+}
 function updateQueuedItem(){if(!current)return;const b=Array.from(el('items').querySelectorAll('button')).find(b=>b.dataset.itemId===current.id);if(b)b.textContent=current.subject+' — '+(current.quarantined?'Quarantined - owner-identified test':current.removal?'Removal: '+current.removal.state:current.status);}
 function updateLiteralStageControl(){el('stageLiteralRule').disabled=!literalStageQualified||!current||current.quarantined===true;}
 async function act(fn){document.querySelectorAll('button').forEach(b=>b.disabled=true);try{await fn();}catch(e){say(e.message)}finally{document.querySelectorAll('button').forEach(b=>b.disabled=false);if(current&&current.attempted)el('prepare').disabled=true;if(current&&current.approved){el('prepare').disabled=true;el('save').disabled=true;el('approve').disabled=true;}if(current&&current.removal)el('approveRemoval').disabled=true;if(current)el('quarantine').disabled=!quarantineAvailable(current);if(current&&current.quarantined)el('detail').querySelectorAll('button:not(#back)').forEach(b=>b.disabled=true);if(current){

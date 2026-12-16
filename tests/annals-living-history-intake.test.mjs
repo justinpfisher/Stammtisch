@@ -142,6 +142,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
     const id=String(i+1).repeat(64), entryId='annal-'+id.slice(0,24), files=new Map(), member=members[addresses[i]];
     folders.set(id,{files,getName:()=>id});
     const source={sourceId:id,senderAuthenticated:true,clubMemberAuthenticated:true,externalContributionAtReceipt:false,
+      attachmentManifest:{items:[]},
       aiConsentActive:true,autoConsentAtReceipt:true,source:{sender:addresses[i],subject,excerpt,receivedAt:at}};
     const recipe=category==='cocktail'?{drinkIngredients:['1 oz fixture ingredient'],syrupIngredients:[],steps:['Stir the fixture drink.']}:
       {drinkIngredients:[],syrupIngredients:[],steps:[]};
@@ -292,6 +293,50 @@ test('a privately archived contribution reaches a terminal receipt without any d
   assert.deepEqual(f.calls,{annals:0,mail:[]});
   assert.equal(f.events.length,0);
   assert.equal(f.providerRequests.length,1);
+});
+
+test('an invalid History target keeps the eligible original Annals text and a private cause',()=>{
+  const f=destinationFixture(), span='The company records one agreeable observation on Wednesdays.';
+  const item=f.draft(span,{annals:true,integrations:[{...editorialHistory(span),target:'club_history',cadence:'Weekly'}]});
+  const stored=item.files.get('ai-response-private.json');
+  assert.deepEqual(plain(stored.destinationValidation),
+    {operation:'validate_destination_plan',reason:'invalid_history_chapter'});
+  assert.equal(stored.destinationAssessmentSignature,undefined);
+  const draft=item.files.get('draft-private.json');
+  assert.equal(draft.destinationPlan,undefined);
+  assert.equal(draft.historyNarrative,undefined);
+  assert.equal(f.cx.AnnalsAuto.propose(item.source,draft,item.id,null).entry.summary,span);
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.annals,1);
+  assert.equal(f.events.length,0);
+  assert.equal(f.providerRequests.length,1);
+  assert.deepEqual(f.calls.mail,[]);
+  const branches=f.providerRequests[0].text.format.schema.properties.destinationPlan.properties.integrations.items.anyOf;
+  assert.deepEqual(branches[0].properties.target.enum,['origins','gatherings','assemblies','traditions']);
+  assert.deepEqual(branches[0].properties.cadence.enum,['']);
+});
+
+test('a malformed destination never promotes private wording or an unreviewed photo',()=>{
+  for (const variant of ['private','photo','risk','revoked','history-only','source limit']) {
+    const f=destinationFixture(), clean='The company records one agreeable observation on Wednesdays.';
+    const span=variant==='private'?'Please do not publish this note. '+clean:
+      variant==='source limit'?'Please use this in Club History only. '+clean:clean;
+    const item=f.add(0,{span,excerpt:span,category:'club_history',narrative:null});
+    item.raw.destinationPlan={annals:variant!=='history-only',integrations:[{...editorialHistory(span),target:'club_history'}]};
+    if (variant==='photo') item.source.attachmentManifest.items=[{accepted:true}];
+    if (variant==='risk') item.raw.riskFlags=['private_context'];
+    if (variant==='revoked') item.member.autoPublication.status='revoked';
+    if (variant==='revoked') {
+      // Current revocation disqualifies even a preserved, otherwise safe draft.
+      const draft=plain(f.cx.AnnalsProduction.inspectDestinationResponse(completion(item.raw),false).draft);
+      assert.equal(f.cx.annalsOriginalTextDestinationFallback_(item.source,item.id,draft),null);
+      continue;
+    }
+    assert.throws(()=>f.assess(item),/AI attempt held/);
+    assert.equal(item.files.has('draft-private.json'),false);
+    assert.equal(item.files.get('ai-outcome-private.json').reason,'invalid_history_chapter');
+    assert.equal(f.events.length,0);
+  }
 });
 
 for(const [name,input,integrations] of [
