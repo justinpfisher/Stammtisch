@@ -2035,6 +2035,37 @@ test('the scheduled queue recovers a previously rejected destination without ano
     assert.equal(held.dispatches.length,0);
     assert.equal(held.calls.ai,0);
   }
+
+  const reviewed=setup();
+  const reviewedSource=reviewed.source.source;
+  const publicEntry={...entry(),category:'club_history',title:reviewedSource.subject,summary:reviewedSource.excerpt,
+    recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]}};
+  const savedReview=reviewed.context.annalsSaveReview('valid',id,publicEntry);
+  const ownerApprovals={publication:true,quotePublication:false,recipeVerified:false,namedAttribution:false,photoPublication:false};
+  assert.equal(reviewed.context.annalsApproveReview('valid',id,savedReview.hash,ownerApprovals,
+    'Owner reviewed the fictional original destination recovery.',true).dispatchAccepted,true);
+  const saved=JSON.parse(reviewed.files.get('approval-private.json').getBlob().getDataAsString());
+  assert.equal(saved.approvalMode,undefined);
+  const messages=[];
+  reviewed.context.GmailApp={sendEmail:(...args)=>messages.push(args)};
+  let live=false;
+  reviewed.context.UrlFetchApp.fetch=(url,options)=>{
+    assert.equal(options.method,'get');
+    if (url.includes('annals-approved.json')) return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({
+      entries:[saved.entry],approvals:[saved.publication]
+    })};
+    assert.match(url,/^https:\/\/stammtischbrewery\.com\/annals\.html/);
+    return {getResponseCode:()=>200,getContentText:()=>live?'id="'+saved.entry.id+'"':''};
+  };
+  assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(messages.length,0);
+  live=true;
+  assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),1);
+  assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(messages.length,1);
+  assert.match(messages[0][2],new RegExp('annals.html#'+saved.entry.id));
+  assert.equal(reviewed.dispatches.length,1);
+  assert.equal(reviewed.calls.ai,0);
 });
 
 test('persistent safe-source pre-draft holds notify owner and authenticated member exactly once without AI or replay',()=>{

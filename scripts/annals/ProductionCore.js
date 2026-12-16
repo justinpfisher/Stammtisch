@@ -355,7 +355,8 @@ var AnnalsProduction = (function () {
         'Unexpected History heading or cadence': 'unexpected_history_metadata',
         'Invalid Observance target': 'invalid_observance_target'
       };
-      var reason = Object.hasOwn(reasons,error.message)?reasons[error.message]:'invalid_destination_plan';
+      var reason = Object.prototype.hasOwnProperty.call(reasons,error.message)?
+        reasons[error.message]:'invalid_destination_plan';
       var plan = raw.destinationPlan;
       // An invalid optional integration never overrides a decision to omit an
       // Annals entry. The retained ordinary draft needs an affirmative route.

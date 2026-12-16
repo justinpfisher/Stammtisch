@@ -81,4 +81,7 @@ storage and pending website verification go to the owner. Contact the contributo
 there is a material source, consent or rights question, or when the public link is verified.
 Use the private operation, reason and provider status to diagnose the stopped stage.
 Before recovering an item, reconcile any prior signed dispatch and the live result.
-Verify the public release and ordinary scheduled execution separately.
+The scheduled verifier also closes an owner-reviewed original-text recovery when the
+matching destination error, accepted dispatch, signed archive and website are evidenced.
+It uses the same once-only publication confirmation. Verify the public release and
+ordinary scheduled execution separately.

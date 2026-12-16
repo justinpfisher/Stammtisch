@@ -877,13 +877,11 @@ function annalsOriginalTextDestinationFallback_(source,id,draft) {
   // rejected integration, model summary, quote, inferred date or image.
   return AnnalsAuto.propose(source,draft,id,null).eligible ? draft : null;
 }
-function annalsRecoverRetainedDestinationDraft_(folder,id,source) {
-  if (source.sourceId!==id || (source.attachmentManifest||{}).items?.length!==0) return false;
+function annalsRetainedDestinationFailure_(folder,id,source) {
+  if (!source || source.sourceId!==id || (source.attachmentManifest||{}).items?.length!==0) return null;
   var outcome=annalsRead_(folder,'ai-outcome-private.json');
-  if (!outcome || outcome.reason!=='invalid_response' || !annalsOrdinaryPublicationAllowed_(source) ||
-      ['review-private.json','history-review-private.json','auto-decision-private.json','approval-private.json',
-       'publication-dispatch-private.json','destination-disposition-private.json',
-       'removal-private.json'].some(function(name){return annalsFile_(folder,name);})) return false;
+  if (!outcome || outcome.reason!=='invalid_response'&&outcome.operation!=='validate_destination_plan' ||
+      !annalsOrdinaryPublicationAllowed_(source)) return null;
   var attempt=annalsRead_(folder,'ai-attempt-private.json'), evidence=annalsRead_(folder,'ai-response-private.json');
   if (!attempt || attempt.state!=='attempt_reserved' || attempt.model!==AnnalsProduction.MODEL ||
       attempt.processingConsent!==true || attempt.imageInputCount!==0 ||
@@ -893,21 +891,44 @@ function annalsRecoverRetainedDestinationDraft_(folder,id,source) {
       typeof evidence.responseText!=='string' || evidence.responseText.length>100000 ||
       !Number.isFinite(Date.parse(attempt.at)) || !Number.isFinite(Date.parse(evidence.receivedAt)) ||
       Date.parse(attempt.at)<Date.parse(source.source.receivedAt) ||
-      Date.parse(evidence.receivedAt)<Date.parse(attempt.at) || Date.parse(evidence.receivedAt)>Date.now()) return false;
-  var assessment=AnnalsProduction.inspectDestinationResponse(JSON.parse(evidence.responseText),false);
-  if (!assessment.destinationError) return false;
+      Date.parse(evidence.receivedAt)<Date.parse(attempt.at) || Date.parse(evidence.receivedAt)>Date.now()) return null;
+  var assessment;
+  try { assessment=AnnalsProduction.inspectDestinationResponse(JSON.parse(evidence.responseText),false); }
+  catch (ignored) { return null; } // A different draft failure is outside this recovery.
+  return assessment.destinationError ? {assessment:assessment,attempt:attempt,evidence:evidence} : null;
+}
+function annalsRecoverRetainedDestinationDraft_(folder,id,source) {
+  var failure=annalsRetainedDestinationFailure_(folder,id,source);
+  if (!failure || ['review-private.json','history-review-private.json','auto-decision-private.json','approval-private.json',
+      'publication-dispatch-private.json','destination-disposition-private.json','removal-private.json'].some(function(name){
+        return annalsFile_(folder,name);
+      })) return false;
+  var assessment=failure.assessment;
   var draft=annalsOriginalTextDestinationFallback_(source,id,assessment.draft);
   if (!draft) return false;
   var recovery={
     operation:'validate_destination_plan', reason:assessment.destinationError,
     sourceSha256:annalsHash_(AnnalsProduction.serial(source)),
-    requestSha256:attempt.historyRequestSha256, responseSha256:annalsHash_(evidence.responseText)
+    requestSha256:failure.attempt.historyRequestSha256, responseSha256:annalsHash_(failure.evidence.responseText)
   };
   var prior=annalsRead_(folder,'draft-recovery-private.json');
   if (prior && !Object.keys(recovery).every(function(key){return prior[key]===recovery[key];})) return false;
   if (!prior) annalsWriteOnce_(folder,'draft-recovery-private.json',Object.assign({at:new Date().toISOString()},recovery));
   annalsWriteOnce_(folder,'draft-private.json',draft);
   return true;
+}
+function annalsReviewedDestinationRecovery_(folder,id,saved) {
+  if (!saved.entry || saved.entry.id!=='annal-'+id.slice(0,24) || saved.approvalMode!==undefined ||
+      !saved.receipt || !saved.publication || saved.receipt.reviewedBy!==annalsServiceOwner_() ||
+      saved.entry.category==='quotation' || saved.entry.category==='cocktail' || saved.entry.photo || saved.entry.photos ||
+      !annalsFile_(folder,'ai-outcome-private.json') || annalsFile_(folder,'quarantine-private.json') ||
+      annalsFile_(folder,'removal-private.json') || annalsFile_(folder,'correction-approval-private.json')) return null;
+  var receipt=annalsRead_(folder,'publication-dispatch-private.json');
+  if (!receipt || receipt.state!=='accepted' || !annalsPrivateReceiptValid_(saved.entry,saved.receipt)) return null;
+  var source=annalsRead_(folder,'source-private.json');
+  if (!annalsRetainedDestinationFailure_(folder,id,source)) return null;
+  var proof=annalsPublicApproval_(saved.entry,saved.receipt,annalsProps_().getProperty('ANNALS_PUBLISH_SIGNING_KEY')||'');
+  return proof && AnnalsProduction.serial(proof)===AnnalsProduction.serial(saved.publication) ? source : null;
 }
 function annalsResumeConsentedDrafts_(limit) {
   var p = annalsProps_(), cursor = p.getProperty('ANNALS_DRAFT_CURSOR');
@@ -2428,7 +2449,14 @@ function annalsVerifyAutomaticPublications_(limit) {
       continue;
     }
     var saved = annalsRead_(folder, 'approval-private.json');
-    if (!saved || [AnnalsAuto.MODE,AnnalsAuto.QUOTE_MODE,AnnalsMediaPolicy.MODE,'standing-consent-photos-v2'].indexOf(saved.approvalMode) < 0 || saved.publicationState !== 'dispatch_accepted') continue;
+    if (!saved || saved.publicationState !== 'dispatch_accepted') continue;
+    var automatic = [AnnalsAuto.MODE,AnnalsAuto.QUOTE_MODE,AnnalsMediaPolicy.MODE,'standing-consent-photos-v2'].indexOf(saved.approvalMode) >= 0;
+    var reviewedSource = null;
+    if (!automatic) {
+      try { reviewedSource=annalsReviewedDestinationRecovery_(folder,id,saved); }
+      catch (ignored) { /* Unproven manual receipts never trigger a notification. */ }
+      if (!reviewedSource) continue;
+    }
     // A queued/failed Pages run must not remain invisible indefinitely.
     // Private reminder only; never re-dispatch an uncertain publication.
     var approvedAt = Date.parse(saved.receipt && saved.receipt.approvedAt);
@@ -2465,7 +2493,7 @@ function annalsVerifyAutomaticPublications_(limit) {
         annalsQueueCocktailPhotoJobs_(folder,entry);
       verified++;
       // One delivery attempt only: never repeat mail on uncertain outcomes.
-      var source = annalsRead_(folder, 'source-private.json');
+      var source = reviewedSource || annalsRead_(folder, 'source-private.json');
       if (source && source.source && source.source.sender && !annalsFile_(folder, 'published-email-private.json')) {
         annalsWriteOnce_(folder, 'published-email-private.json', { state: 'attempted_once', at: new Date().toISOString() });
         try { GmailApp.sendEmail(source.source.sender, 'Your Stammtisch Annals entry is published',
