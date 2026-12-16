@@ -1,6 +1,9 @@
 import importlib.util
+import io
 import json
 import pathlib
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -52,6 +55,30 @@ class PublicationHealthTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 health.public_url(url, "abc", 1)
+
+    def test_monitor_entrypoint_rejects_stale_confirmations_even_with_matching_register(self):
+        expected = {"year": 2026, "members": [{"score": 107}]}
+        details = [{"name": "Fictional Person", "actualDeathAt": "2026-03-01T14:30:00-05:00"}]
+        stale = [{"name": "Fictional Person"}]
+        with tempfile.TemporaryDirectory() as directory:
+            register = pathlib.Path(directory) / "celebration.json"
+            confirmations = pathlib.Path(directory) / "celebration-confirmations.json"
+            register.write_text(json.dumps(expected), encoding="utf-8")
+            confirmations.write_text(json.dumps(details), encoding="utf-8")
+            args = ["verify-celebration-publication.py", "--expected", str(register),
+                    "--confirmations", str(confirmations), "--commit", "fixture", "--attempts", "1"]
+            with (mock.patch.object(sys, "argv", args),
+                  mock.patch.object(sys, "stderr", new_callable=io.StringIO) as errors,
+                  mock.patch.object(sys, "stdout", new_callable=io.StringIO),
+                  mock.patch.object(health, "urlopen", side_effect=[
+                      FakeResponse(expected), FakeResponse(stale),
+                      FakeResponse(expected), FakeResponse(details)]) as requests):
+                self.assertEqual(health.main(), 1)
+                self.assertNotIn("Fictional Person", errors.getvalue())
+                self.assertEqual(health.main(), 0)
+                expected_urls = [health.DEFAULT_URL, health.CONFIRMATIONS_URL] * 2
+                self.assertEqual([call.args[0].full_url.split("?")[0] for call in requests.call_args_list],
+                                 expected_urls)
 
     def test_network_error_fails_closed(self):
         with mock.patch.object(health, "urlopen", side_effect=OSError("network unavailable")):
