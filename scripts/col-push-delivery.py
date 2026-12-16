@@ -525,6 +525,7 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
     if pending.get("app_id") != app_id or not pending["events"]:
         raise RuntimeError("Pending push lacks a verified app or event binding; review required")
 
+    waiting_for_receipt = False
     for event in pending["events"]:
         event_id = event["event_id"]
         if event_id in receipts:
@@ -555,14 +556,22 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
 
         receipt = delivery_outcome(api_key, packet, message_id, event["create_outcome"])
         if receipt is None:
-            reserved = dt.datetime.fromisoformat(pending["created_at"].replace("Z", "+00:00"))
-            if dt.datetime.now(dt.timezone.utc) - reserved >= dt.timedelta(seconds=packet["ttl"]):
-                raise RuntimeError("OneSignal push still lacks a terminal receipt after its delivery lifetime")
-            return "provider_receipt_pending"
+            # The message already has a durable provider reference. Let the
+            # other events in this exact published batch reach their own receipts.
+            waiting_for_receipt = True
+            continue
         receipts[event_id] = {**receipt, "create_run": event["create_run"]}
         if receipt["outcome"] in {"provider_handoff", "partial_handoff"}:
             state["seen_events"] = sorted(set(state["seen_events"]) | {event_id})
         save_checkpoint(ledger, issue, state)
+
+    if waiting_for_receipt:
+        if notices_reported:
+            report_delivery_reviews(ledger, issue, state)
+        reserved = dt.datetime.fromisoformat(pending["created_at"].replace("Z", "+00:00"))
+        if dt.datetime.now(dt.timezone.utc) - reserved >= dt.timedelta(seconds=packet["ttl"]):
+            raise RuntimeError("OneSignal push still lacks a terminal receipt after its delivery lifetime")
+        return "provider_receipt_pending"
 
     # Preserve the original baseline commit. A later genuine edit can still
     # resolve another event whose points had not been confirmed in this batch.

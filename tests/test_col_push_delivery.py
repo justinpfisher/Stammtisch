@@ -571,6 +571,34 @@ class CoLPushTests(unittest.TestCase):
         self.assertEqual(state["pending"]["events"][0]["provider_ref"], sender.message_digest(NOTICE))
         self.assertEqual(ledger.reviews, [])
 
+    def test_pending_first_report_does_not_strand_second_event_if_register_changes(self):
+        state = self.pending_pair()
+        ledger = FakeLedger(state)
+        first, second = state["pending"]["events"]
+        second_id = "c1c1c1c1-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        first_packet = sender.payload(APP, first["message"], first["idempotency_key"], title=first["title"])
+        second_packet = sender.payload(APP, second["message"], second["idempotency_key"], title=second["title"])
+        with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
+              mock.patch.object(sender, "onesignal_open", side_effect=[
+                  io.BytesIO(json.dumps({"id": NOTICE}).encode()),
+                  self.provider_view(first_packet, remaining=1, completed_at=None),
+                  io.BytesIO(json.dumps({"id": second_id}).encode()),
+                  self.provider_view(second_packet, id=second_id)]) as network):
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "provider_receipt_pending")
+        self.assertEqual([call.args[0].get_method() for call in network.call_args_list],
+                         ["POST", "GET", "POST", "GET"])
+        saved = sender.parse(ledger.record["body"])
+        self.assertEqual(saved["delivery_receipts"][second["event_id"]]["outcome"], "provider_handoff")
+        reopened = FakeLedger(saved)
+        changed = copy.deepcopy(DATA)
+        changed["members"][0]["score"] += 1
+        listing = io.BytesIO(json.dumps({"notifications": [{"id": NOTICE, "app_id": APP}]}).encode())
+        with mock.patch.object(sender, "onesignal_open", side_effect=[
+                listing, self.provider_view(first_packet)]) as network:
+            self.assertEqual(sender.live(changed, COMMIT, APP, "fixture", reopened), "provider_handoff")
+        self.assertEqual([call.args[0].get_method() for call in network.call_args_list], ["GET", "GET"])
+        self.assertIsNone(sender.parse(reopened.record["body"])["pending"])
+
     def test_review_notice_reconciles_accepted_comment_without_posting_again(self):
         ledger = sender.Ledger("example/fixture", "not-a-real-secret")
         event = "fictional:1980-01-01"
