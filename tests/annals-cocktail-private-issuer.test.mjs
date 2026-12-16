@@ -947,6 +947,13 @@ test('accepted dispatch remains unverified until hosted manifest, derivative and
  assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),1);
  assert.equal(f.root.files.get(idxName).state,'editorial_live_verified');
  assert.equal(f.folder.files.get(resultName).receiptsSettled,true);
+ f.folder.files.set(resultName,{...terminal,receiptsSettled:undefined});
+ f.root.files.set(idxName,{...idx,state:'editorial_dispatch_accepted_unverified'});
+ const jobRecord=f.folder.files.get(idx.jobFilename);
+ f.folder.files.set(idx.jobFilename,{...jobRecord,verifiedAt:'2020-01-01T00:00:00Z'});
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0,'a conflicting terminal receipt stays held');
+ assert.equal(f.folder.files.get(resultName).receiptsSettled,undefined);
+ assert.equal(f.root.files.get(idxName).state,'editorial_dispatch_accepted_unverified');
  assert.equal(f.events.dispatches.length,1);
 });
 

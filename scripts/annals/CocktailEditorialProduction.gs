@@ -723,6 +723,9 @@ function annalsVerifyCocktailEditorialResult_(folder,itemId,token){
      (index.state!==pending&&!(marker&&index.state===done))||
      (record.state!==pending&&!(marker&&record.state===done))||
      job.entryId!==result.entryId||job.sourceSha256!==result.sourceSha256)return false;
+  if(marker&&(record.state===done&&record.verifiedAt!==marker.verifiedAt||
+     index.state===done&&index.verifiedAt!==marker.verifiedAt||
+     legacyTerminal&&result.verifiedAt!==marker.verifiedAt))return false;
   // Healthy legacy terminal rows need a local consistency check once. A
   // partial old-order write still needs the stronger browser witness below.
   if(legacyTerminal&&record.state===done&&index.state===done&&

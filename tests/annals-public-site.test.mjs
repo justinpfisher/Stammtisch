@@ -25,7 +25,14 @@ test('Annals archive is discoverable and matches the approved public index', () 
     assert.equal(approval.consents.publication, true);
   }
   const renderedIds = [...annals.matchAll(/<article class="annal-entry[^"\n]*" id="([^"]+)"/g)].map(match => match[1]);
-  const retired = history.christischAnnalsRetired ? Object.keys(History.christischArchive) : [];
+  const relocated=(history.annalsRelocations||[]).filter(row=>data.entries.some(e=>e.id===row.entryId));
+  const retired=(history.christischAnnalsRetired?Object.keys(History.christischArchive):[])
+    .concat(relocated.map(row=>row.entryId));
+  for(const row of relocated){
+    const linked=history.observances.find(o=>o.id===row.target)?.passages.some(p=>
+      p.sources.some(s=>s.kind==='annal'&&s.entryId===row.entryId&&s.digest===row.digest));
+    if(linked)assert.ok(annals.includes('<p id="'+row.entryId+'"><a href="history.html#'+row.target+'">'));
+  }
   const visible = data.entries.filter(entry=>!retired.includes(entry.id));
   assert.deepEqual(renderedIds.sort(), visible.map(entry => entry.id).sort());
   for (const id of retired) assert.ok(annals.includes('<p id="'+id+'">'));
