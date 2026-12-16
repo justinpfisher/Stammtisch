@@ -1,7 +1,7 @@
 {
   "year": 2026,
   "sourceUrl": "https://docs.google.com/spreadsheets/d/1B8tZFjIa5FsyBaex42Atg7pJ5Y86Lj1vHeJMRhrqrCY/edit",
-  "capturedAt": "2026-12-16T12:23:41.506230+00:00",
+  "capturedAt": "2026-12-16T20:20:19.433832+00:00",
   "asOf": "2026-12-16",
   "members": [
     {
@@ -2307,7 +2307,7 @@
     {
       "id": "ken",
       "name": "Ken",
-      "score": 27,
+      "score": 39,
       "avatar": "assets/members/ken.webp",
       "picks": [
         {
@@ -2346,14 +2346,26 @@
           "name": "Paul Martin",
           "sourceName": "Paul Martin",
           "born": "1938-08-28",
-          "ageText": "88y, 3m, 18d",
-          "dateOfPassing": null,
+          "ageText": null,
+          "dateOfPassing": "2026-12-14",
           "points": 12,
-          "counted": false,
+          "counted": true,
           "sourceRow": 5,
-          "pointsFormula": "ROUNDUP(100-DATEDIF(C5,A$1,\"D\")/365.25)",
+          "pointsFormula": null,
           "marker": null,
-          "needsReview": false
+          "needsReview": false,
+          "actualDeathDate": "2026-12-13",
+          "actualDeathSource": {
+            "sourceUrl": "https://www.reuters.com/world/americas/former-canadian-prime-minister-paul-martin-dies-2026-12-13/",
+            "sourceLabel": "Reuters, citing the Martin Family Initiative spokesperson",
+            "verifiedOn": "2026-12-16"
+          },
+          "actualDeathAt": "2026-12-13T14:30:00-05:00",
+          "actualDeathTimeSource": {
+            "sourceUrl": "https://www.reuters.com/world/americas/former-canadian-prime-minister-paul-martin-dies-2026-12-13/",
+            "sourceLabel": "Reuters, citing the Martin Family Initiative spokesperson",
+            "verifiedOn": "2026-12-16"
+          }
         },
         {
           "id": "ken-6",
