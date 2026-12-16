@@ -144,6 +144,9 @@ function fixture({recovered=true,enabled=true,originalReceiptValid=true,revoked=
    computeHmacSha256Signature:(raw,key)=>Array.from(createHmac('sha256',key).update(raw).digest())
   },
   UrlFetchApp:{fetch:(url,options)=>{
+    if(String(url).includes('stammtischbrewery.com/annals.html'))return {
+      getResponseCode:()=>200,getContentText:()=>events.publicAnnalsPage||''
+    };
     if(String(url).indexOf('annals-editorial-photos.json')>=0){
       return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(events.publicEditorialManifest||
         {schemaVersion:1,artDirection:'moody-atmospheric-v2',images:[]})};
@@ -173,6 +176,10 @@ function fixture({recovered=true,enabled=true,originalReceiptValid=true,revoked=
   console:{log:(...args)=>log.push(args)}
  };
  vm.createContext(context);
+ const witness=vm.createContext({UrlFetchApp:context.UrlFetchApp});
+ vm.runInContext(readFileSync(new URL('../scripts/annals/Production.gs',import.meta.url),'utf8'),witness);
+ context.annalsPublishedCard_=witness.annalsPublishedCard_;
+ context.annalsReadPublicationText_=witness.annalsReadPublicationText_;
  vm.runInContext(moduleSource,context,{filename:'CocktailEditorialProduction.gs',timeout:10000});
  return {context,folder,root,props,member,signed,log,events};
 }
@@ -732,7 +739,7 @@ test('editorial verification reads the dispatch record only for a pending result
  f.context.annalsRoot_=()=>assert.fail('An ineligible result must not start live verification');
  const verify=()=>f.context.annalsVerifyCocktailEditorialResult_(f.folder,itemId,token);
  for(const state of [null,'qualified_held_for_publisher','editorial_live_verified']){
-  if(state)f.folder.files.set(resultName,{state});
+  if(state)f.folder.files.set(resultName,{state,receiptsSettled:state==='editorial_live_verified'});
   reads.length=0;
   assert.equal(verify(),false);
   assert.deepEqual(reads,[resultName]);
@@ -892,6 +899,35 @@ test('accepted dispatch remains unverified until hosted manifest, derivative and
  assert.equal(f.folder.files.get(resultName).state,'publisher_dispatch_accepted_unverified');
  f.events.publicEditorialManifest={schemaVersion:1,artDirection:'moody-atmospheric-v2',images:[photo]};
  f.events.publicEditorialAsset=photo.asset;f.events.publicEditorialBytes=f.events.uploadedBytes;
+ const link='<a data-photo-view data-photo-sha256="'+job.sourceSha256+'" href="'+photo.source+'"><img></a>';
+ const script='<script type="module" src="annals-photos.mjs"></script>';
+ const card=(id,body,category='cocktail')=>'<article class="annal-entry annal-entry--has-photo" id="'+id+
+  '" data-annals-category="'+category+'">'+body+'</article>';
+ f.events.publicAnnalsPage=script+card(job.entryId,'')+card('annal-'+'e'.repeat(24),link);
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0,'assets alone do not prove the intended card');
+ f.events.publicAnnalsPage=card(job.entryId,link);
+ const markerName='cocktail-photo-live-'+job.jobToken+'-private.json';
+ f.folder.files.set(markerName,{schema:'annals-photo-live-v1',jobToken:job.jobToken,state:'verified_live',
+  sourceSha256:job.sourceSha256,editorialSha256:photo.editorialSha256,verifiedAt:new Date().toISOString()});
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0,'a legacy asset-only receipt cannot prove the browser module');
+ f.events.publicAnnalsPage=script+card(job.entryId,link,'club_history');
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0,'the viewer only enhances cocktail cards');
+ f.events.publicAnnalsPage=script+card(job.entryId,link.replace('<img>',''));
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0,'the viewer needs the nested image');
+ f.events.publicAnnalsPage=script+card(job.entryId,link);
+
+ const save=f.context.annalsSavePrivate_;
+ let interrupt=true;
+ f.context.annalsSavePrivate_=(folder,name,value)=>{
+  if(interrupt&&name===resultName){interrupt=false;throw Error('fictional stop before final result write');}
+  return save(folder,name,value);
+ };
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0);
+ assert.equal(f.folder.files.get(resultName).state,'publisher_dispatch_accepted_unverified');
+ const bound=f.folder.files.get('cocktail-photo-live-'+job.jobToken+'-private.json');
+ assert.equal(bound.state,'verified_live');
+ assert.ok(bound.browserCardVerifiedAt);
+ f.events.publicAnnalsPage='';
  assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),1);
  assert.equal(f.folder.files.get(resultName).state,'editorial_live_verified');
  assert.equal(f.folder.files.get('cocktail-photo-live-'+job.jobToken+'-private.json').state,'verified_live');
@@ -900,6 +936,17 @@ test('accepted dispatch remains unverified until hosted manifest, derivative and
  resultReads=0;
  assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0);
  assert.equal(resultReads,1,'the scan reads an already verified result only once');
+ const terminal=f.folder.files.get(resultName);
+ const idxName='cocktail-photo-job-token-'+job.jobToken+'-private.json';
+ const idx=f.root.files.get(idxName);
+ f.folder.files.set(resultName,{...terminal,receiptsSettled:undefined});
+ f.root.files.set(idxName,{...idx,state:'editorial_dispatch_accepted_unverified'});
+ f.folder.files.set(markerName,{...bound,browserCardVerifiedAt:undefined});
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0,'a legacy split requires the actual visitor hook');
+ f.events.publicAnnalsPage=script+card(job.entryId,link);
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),1);
+ assert.equal(f.root.files.get(idxName).state,'editorial_live_verified');
+ assert.equal(f.folder.files.get(resultName).receiptsSettled,true);
  assert.equal(f.events.dispatches.length,1);
 });
 

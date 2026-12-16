@@ -978,7 +978,7 @@ function annalsResumeConsentedDrafts_(limit) {
         // Keep the original and any AI reservation unchanged. A Drive preview
         // may be unavailable or too small; notify the owner once rather than
         // silently stalling an image-dependent genuine submission.
-        annalsNotifyDraftReady_(folder, 'image_or_source_review');
+        annalsNotifyDraftReady_(folder, 'image_preview_unavailable', true);
       }
     } catch (e) {
       // One private notice rather than another email on every 15-minute run.
@@ -1611,6 +1611,7 @@ function annalsNotifyDraftReady_(folder,preDraftReason,ownerOnly) {
     private_source_review:'the text cannot safely proceed to automatic drafting',
     editorial_destination_required:'the contribution describes an ongoing practice or Club development and has no verified standalone Annals route',
     editorial_destination_unverified:'one proposed History or Observances destination needs source comparison',
+    image_preview_unavailable:'the original image is retained but its deterministic screening or preview did not complete',
     image_or_source_review:'the text requires an image or missing original-source detail',
     sender_unverified:'the sender could not be authenticated',
     drafting_interrupted:'the draft did not complete, or a private processing limit was reached',
@@ -2355,8 +2356,11 @@ function annalsPublishedReceiptReadbackInEditor(itemId) {
       checks.pageHttp200=pageStatus===200;
       if(checks.pageHttp200){
         var html=page.getContentText();
-        checks.pageHasExactEntry=html.length<=1000000 &&
-          html.indexOf('id="' + saved.entry.id + '"')>=0;
+        checks.pageHasExactEntry=annalsExactAnnalsCard_(html,saved.entry.id,saved.receipt.contentSha256,function(){
+          var main='https://raw.githubusercontent.com/justinpfisher/Stammtisch/main/';
+          return html===annalsReadPublicationText_(main+'annals.html',query,2000000)&&
+            !!body&&body===annalsReadPublicationText_('https://stammtischbrewery.com/data/annals-approved.json',query,1000000);
+        });
       }
     }catch(ignored){pageFetchFailed=true;}
   }
@@ -2375,6 +2379,104 @@ function annalsPublishedReceiptReadbackInEditor(itemId) {
     publicationNoticeAttemptMarkerPresent:publishedNoticeMarker,
     verificationCursorConfigured:!!p.getProperty('ANNALS_VERIFY_CURSOR'),
     publisherOrAiCalled:false,mailAttempted:false,journalsOrCursorsChanged:false};
+}
+
+// The renderer emits one flat article per visible entry. A relocation fragment,
+// a matching ID in another element, or ambiguous article markup is not a card.
+function annalsPublishedCard_(html,id) {
+  if(typeof html!=='string'||html.length>2000000||!/^annal-[a-f0-9]{24}$/.test(id||''))return null;
+  var opening=new RegExp('<article class="annal-entry(?: [^"]+)?" id="'+id+'"(?: [^<>]*)?>','g');
+  var match=opening.exec(html);
+  if(!match||opening.exec(html))return null;
+  var end=html.indexOf('</article>',match.index+match[0].length);
+  if(end<0||html.slice(match.index+match[0].length,end).includes('<article'))return null;
+  return {opening:match[0],html:html.slice(match.index,end+10)};
+}
+
+function annalsReadPublicationText_(url,query,limit) {
+  var response=UrlFetchApp.fetch(url+query,{method:'get',muteHttpExceptions:true,
+    followRedirects:false,validateHttpsCertificates:true});
+  if(response.getResponseCode()!==200)return null;
+  var text=response.getContentText();
+  return text&&text.length<=limit?text:null;
+}
+
+function annalsExactAnnalsCard_(html,id,digest,legacyMatch) {
+  var card=annalsPublishedCard_(html,id);
+  if(!card)return false;
+  var witness=/\bdata-annal-content-sha256="([^"]*)"/.exec(card.opening);
+  // Cards rendered before the witness was introduced require the exact legacy
+  // page and archive readback. A wrong witness never falls back to legacy.
+  return witness?witness[1]===digest:legacyMatch();
+}
+
+function annalsFinishPublicationConfirmation_(folder,id,receiptName,live,correction) {
+  if(!live||live.confirmationPending!==true)return;
+  var emailName='published-email-private.json';
+  try{
+    if(!annalsFile_(folder,emailName)){
+      if(annalsFile_(folder,'quarantine-private.json')||!annalsDraftRecoveryVerifiedLive_(folder,id))return;
+      var source=annalsRead_(folder,'source-private.json');
+      if(!annalsOrdinaryPublicationAllowed_(source))return;
+      annalsOrdinarySourceGate_(source);
+      // Never repeat after the reservation exists, including any unknown Gmail
+      // result. A failure before the reservation can resume from the live proof.
+      annalsWriteOnce_(folder,emailName,{state:'attempted_once',at:new Date().toISOString()});
+      try{
+        GmailApp.sendEmail(source.source.sender,'Your Stammtisch Annals entry is published',
+          (correction?'Your Annals contribution, including its exact correction, was verified on the public website:\n':
+            'Your contribution now appears on the public website:\n')+
+          'https://stammtischbrewery.com/annals.html#annal-'+id.slice(0,24)+
+          '\n\nFor a correction or withdrawal, contact the Club owner. Old copies in public GitHub history may remain.');
+      }catch(ignored){/* A reserved mail attempt is never replayed. */}
+    }
+    annalsSavePrivate_(folder,receiptName,Object.assign({},live,{confirmationPending:false}));
+  }catch(ignored){/* Retain the exact live proof for the next locked scan. */}
+}
+
+function annalsObserveAnnalsPublication_(saved,query) {
+  var main='https://raw.githubusercontent.com/justinpfisher/Stammtisch/main/';
+  var host='https://stammtischbrewery.com/';
+  var rawArchive=annalsReadPublicationText_(main+'data/annals-approved.json',query,1000000);
+  if(!rawArchive)return {reason:'signed_archive_unavailable'};
+  var archive=JSON.parse(rawArchive);
+  if(!archive||!Array.isArray(archive.entries)||!Array.isArray(archive.approvals))
+    return {reason:'signed_archive_unavailable'};
+  var entry=archive.entries.find(function(item){return item.id===saved.entry.id;});
+  var signature=archive.approvals.find(function(item){return item.entryId===saved.entry.id;});
+  if(!entry||!signature||signature.mode!==saved.approvalMode||
+     annalsHash_(AnnalsProduction.serial(entry))!==saved.receipt.contentSha256||
+     signature.signature!==saved.publication.signature)return {reason:'signed_entry_unverified'};
+  var page=annalsReadPublicationText_(host+'annals.html',query,2000000);
+  if(!annalsExactAnnalsCard_(page,entry.id,saved.receipt.contentSha256,function(){
+    return page===annalsReadPublicationText_(main+'annals.html',query,2000000)&&
+      rawArchive===annalsReadPublicationText_(host+'data/annals-approved.json',query,1000000);
+  }))return {reason:'visitor_card_unverified'};
+  if(entry.photos&&!annalsVerifyPhotoAssets_(entry,archive,query))return {reason:'original_media_unverified'};
+  return {entry:entry};
+}
+
+function annalsNotifyAnnalsVerificationDelay_(folder,id,saved,reason) {
+  var approvedAt=Date.parse(saved.receipt&&saved.receipt.approvedAt);
+  if(!Number.isFinite(approvedAt)||Date.now()-approvedAt<=86400000)return;
+  var name='auto-publication-delay-private.json';
+  var explanations={
+    signed_archive_unavailable:'the signed GitHub archive could not be read',
+    signed_entry_unverified:'the exact entry and approval are not confirmed in the signed GitHub archive',
+    visitor_card_unverified:'the live Annals card does not yet match the signed entry',
+    original_media_unverified:'the live original gallery or its photo index could not be verified',
+    live_receipt_storage_unavailable:'the public entry matched but the private live receipt could not be saved',
+    publication_read_unavailable:'a verification dependency did not return usable evidence'
+  };
+  if(!Object.prototype.hasOwnProperty.call(explanations,reason))return;
+  try{
+    if(annalsFile_(folder,name))return;
+    annalsWriteOnce_(folder,name,{state:'unverified_after_24h',reason:reason,at:new Date().toISOString()});
+    var p=annalsProps_();
+    GmailApp.sendEmail(p.getProperty('ANNALS_OWNER_EMAIL'),'Annals publication still unverified',
+      'After 24 hours, '+explanations[reason]+'. Check the existing signed publisher and Pages before taking action.\n'+
+      p.getProperty('ANNALS_REVIEW_URL')+'?item='+encodeURIComponent(id));
+  }catch(ignored){/* The notice reservation prevents duplication after uncertainty. */}
 }
 
 function annalsVerifyAutomaticPublications_(limit) {
@@ -2400,6 +2502,8 @@ function annalsVerifyAutomaticPublications_(limit) {
     }
     var livePhotoMarker=annalsRead_(folder,'auto-live-verification-private.json');
     if(livePhotoMarker){
+      // Recover only the missing confirmation reservation, with no repeat signing or provider call.
+      if(!pendingCorrection)annalsFinishPublicationConfirmation_(folder,id,'auto-live-verification-private.json',livePhotoMarker,false);
       // Revisit only not-yet-reserved photo jobs. A pre-reservation transient
       // check can recover on a later pass; existing per-source reservations
       // make sent, failed, or uncertain attempts strictly no-retry.
@@ -2422,51 +2526,26 @@ function annalsVerifyAutomaticPublications_(limit) {
       catch (ignored) { /* Unproven manual receipts never trigger a notification. */ }
       if (!reviewedSource) continue;
     }
-    // A queued/failed Pages run must not remain invisible indefinitely.
-    // Private reminder only; never re-dispatch an uncertain publication.
-    var approvedAt = Date.parse(saved.receipt && saved.receipt.approvedAt);
-    if (Number.isFinite(approvedAt) && Date.now() - approvedAt > 86400000 &&
-        !annalsFile_(folder, 'auto-publication-delay-private.json')) {
-      annalsWriteOnce_(folder, 'auto-publication-delay-private.json',
-        { state: 'unverified_after_24h', at: new Date().toISOString() });
-      try { GmailApp.sendEmail(p.getProperty('ANNALS_OWNER_EMAIL'), 'Annals publication still unverified',
-        'A signed automatic submission remains unverified after 24 hours. Check the existing Annals GitHub Actions and Pages runs. Do not resend blindly.\n\n' +
-        p.getProperty('ANNALS_REVIEW_URL') + '?item=' + encodeURIComponent(id)); }
-      catch (ignored) {}
-    }
+    var reason='publication_read_unavailable';
     try {
       var query = '?checked=published-' + String(Date.now());
-      var archiveResponse = UrlFetchApp.fetch('https://raw.githubusercontent.com/justinpfisher/Stammtisch/main/data/annals-approved.json' + query,
-        { method: 'get', muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true });
-      if (archiveResponse.getResponseCode() !== 200) continue;
-      var rawArchive = archiveResponse.getContentText();
-      if (rawArchive.length > 1000000) continue;
-      var archive = JSON.parse(rawArchive);
-      if (!archive || !Array.isArray(archive.entries) || !Array.isArray(archive.approvals)) continue;
-      var entry = archive.entries.find(function (item) { return item.id === saved.entry.id; });
-      var signature = archive.approvals.find(function (item) { return item.entryId === saved.entry.id; });
-      if (!entry || !signature || signature.mode !== saved.approvalMode ||
-          annalsHash_(AnnalsProduction.serial(entry)) !== saved.receipt.contentSha256 ||
-          signature.signature !== saved.publication.signature) continue;
-      var pageResponse = UrlFetchApp.fetch('https://stammtischbrewery.com/annals.html' + query,
-        { method: 'get', muteHttpExceptions: true, followRedirects: false, validateHttpsCertificates: true });
-      if (pageResponse.getResponseCode() !== 200 || pageResponse.getContentText().indexOf('id="' + saved.entry.id + '"') < 0) continue;
-      if(entry.photos&&!annalsVerifyPhotoAssets_(entry,archive,query))continue;
-      annalsWriteOnce_(folder, 'auto-live-verification-private.json', {
-        state: 'verified_live', contentSha256: saved.receipt.contentSha256, verifiedAt: new Date().toISOString() });
-      if(entry.category==='cocktail'&&entry.photos)
-        annalsQueueCocktailPhotoJobs_(folder,entry);
+      var witness=annalsObserveAnnalsPublication_(saved,query);
+      reason=witness.reason;
+      if(!witness.entry)continue;
+      var entry=witness.entry;
+      var receiptName='auto-live-verification-private.json';
+      var live={state:'verified_live',contentSha256:saved.receipt.contentSha256,
+        verifiedAt:new Date().toISOString(),confirmationPending:true};
+      reason='live_receipt_storage_unavailable';
+      annalsWriteOnce_(folder,receiptName,live);
+      reason=null;
       verified++;
-      // One delivery attempt only: never repeat mail on uncertain outcomes.
-      var source = reviewedSource || annalsRead_(folder, 'source-private.json');
-      if (source && source.source && source.source.sender && !annalsFile_(folder, 'published-email-private.json')) {
-        annalsWriteOnce_(folder, 'published-email-private.json', { state: 'attempted_once', at: new Date().toISOString() });
-        try { GmailApp.sendEmail(source.source.sender, 'Your Stammtisch Annals entry is published',
-          'Your contribution now appears on the public website:\nhttps://stammtischbrewery.com/annals.html#' +
-          saved.entry.id + '\n\nFor a correction or withdrawal, contact the club owner. Old copies in public GitHub history may remain.'); }
-        catch (ignored) { /* no duplicate mail */ }
-      }
-    } catch (ignored) { /* incomplete Pages rollout or read failure: retry verification, never publication */ }
+      annalsFinishPublicationConfirmation_(folder,id,receiptName,live,false);
+      if(entry.category==='cocktail'&&entry.photos)annalsQueueCocktailPhotoJobs_(folder,entry);
+    } catch (ignored) { /* The next scan can resume observation or private storage. */ }
+    finally {
+      if(reason)annalsNotifyAnnalsVerificationDelay_(folder,id,saved,reason);
+    }
   }
   if (folders.hasNext()) p.setProperty('ANNALS_VERIFY_CURSOR', folders.getContinuationToken());
   else p.deleteProperty('ANNALS_VERIFY_CURSOR');

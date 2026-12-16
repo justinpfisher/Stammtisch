@@ -383,10 +383,31 @@ for(const [name,input,integrations] of [
     assert.equal(f.calls.mail.length,1);
     const receipt=item.files.get('destination-disposition-private.json');
     assert.equal(receipt.links.length,integrations.length);
+
     assert.deepEqual(receipt.held,[]);
     assert.ok(receipt.links.every(link=>link.startsWith('https://stammtischbrewery.com/history.html#')));
   });
 }
+
+test('verified editorial receipt waits for the actual page after a later signed edition',()=>{
+  const f=destinationFixture(), item=f.draft(lanterns,{integrations:[editorialObservance(lanterns)]});
+  assert.equal(f.route(item),true);
+  f.serveNext();
+  f.tick();
+  const liveRead=f.cx.annalsHistoryReadPublic_;
+  const oldPage=renderHistory(f.opening)+'\n';
+  f.cx.annalsHistoryReadPublic_=url=>url.endsWith('/history.html')?oldPage:liveRead(url);
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.mail.length,0);
+  assert.equal(item.files.has('destination-disposition-private.json'),false);
+  f.cx.annalsHistoryReadPublic_=liveRead;
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.mail.length,1);
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.mail.length,1);
+  assert.equal(f.events.length,1);
+  assert.equal(f.providerRequests.length,1);
+});
 
 test('a private-source withdrawal reconciles both destinations and leaves other chapters intact',()=>{
   const f=destinationFixture(), item=f.draft(dinner+' '+lanterns,

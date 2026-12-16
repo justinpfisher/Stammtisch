@@ -68,12 +68,14 @@ var AnnalsLivingHistory=(function(){
     originalClaims:originalClaims,supportedClaims:supportedClaims});
 })();
 
-function annalsHistoryPublicEdition_(state){
+function annalsHistoryPublicEdition_(state,requireRenderedPage){
   var serial=AnnalsProduction.serial;
   var live=JSON.parse(annalsHistoryReadPublic_('https://stammtischbrewery.com/data/club-history.json'));
   if(annalsHash_(serial(live))!==state.digest)return null;
   var main=JSON.parse(annalsHistoryReadPublic_('https://raw.githubusercontent.com/justinpfisher/Stammtisch/main/data/club-history.json'));
-  return annalsHash_(serial(main))===state.digest?live:null;
+  if(annalsHash_(serial(main))!==state.digest)return null;
+  if(requireRenderedPage&&annalsHistoryReadPublic_('https://stammtischbrewery.com/history.html')!==AnnalsPublicDisplay.historyPage(live)+'\n')return null;
+  return live;
 }
 
 function annalsHistoryIntakeContext_(){
@@ -257,7 +259,7 @@ function annalsRouteDestinations_(folder,id,source,draft){
   if(stored){
     if(stored.assessment!==assessment.signature)return {annals:false,handled:false};
     var proof=annalsRead_(root,'history-live-'+stored.revision+'-private.json');
-    if(!proof||!Number.isFinite(Date.parse(proof.verifiedAt))||!annalsHistoryPublicEdition_(state))
+    if(!proof||!Number.isFinite(Date.parse(proof.verifiedAt))||!annalsHistoryPublicEdition_(state,true))
       return {annals:plan.annals,handled:true};
     var links=annalsDestinationLinks_(state.current,stored.scopes.concat(stored.covered));
     annalsNotifyIntegratedDestination_(folder,source,links);
@@ -270,6 +272,8 @@ function annalsRouteDestinations_(folder,id,source,draft){
   var projection=annalsPrepareIntegration_(state,id,source,assessment);
   if(!projection.scopes.length){
     var links=annalsDestinationLinks_(state.current,projection.covered);
+    if(links.length&&annalsHistoryReadPublic_('https://stammtischbrewery.com/history.html')!==AnnalsPublicDisplay.historyPage(state.current)+'\n')
+      return {annals:plan.annals,handled:true};
     annalsNotifyIntegratedDestination_(folder,source,links);
     var outcome={state:'editorial_settled',revision:state.current.revision,
       assessment:assessment.signature,held:projection.held,links:links};

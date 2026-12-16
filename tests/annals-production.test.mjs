@@ -777,8 +777,9 @@ test('only a separate signed standing-consent proof permits unattended text disp
   assert.equal(JSON.parse(x.files.get('approval-private.json').getBlob().getDataAsString()).approvalMode,'standing-consent-text-v1');
 });
 
-test('live reconciliation verifies matching public archive and deployed page without re-dispatch', () => {
-  const x=mock(), id='a'.repeat(64), sender='member1@example.test', mail=[];
+test('an authenticated recipe reaches exact signed live content and resumes the missing confirmation once', () => {
+  const x=mock(), messageId='fictional-recipe-lifecycle', sender='member1@example.test', mail=[];
+  const id=createHash('sha256').update(messageId).digest('hex');
   Object.assign(x.props,{ANNALS_AUTO_PUBLICATION_ENABLED:'true',ANNALS_GITHUB_TOKEN:'dummy',
     ANNALS_PUBLISH_SIGNING_KEY:'p'.repeat(40),ANNALS_GITHUB_REPOSITORY:'justinpfisher/Stammtisch',
     ANNALS_ACTIVATED_AT:'2026-10-08T23:00:00Z',
@@ -787,26 +788,85 @@ test('live reconciliation verifies matching public archive and deployed page wit
   x.folder.createFile('consent-registry-private.json',JSON.stringify({schemaVersion:1,members:{
     [sender]:{status:'active',scope:'future_text_ai_drafting',consentedAt:'2026-10-08T00:00:00Z',
       autoPublication:{status:'active',scope:'future_source_grounded_text_publication',consentedAt:'2026-10-08T01:00:00Z'}}}}));
-  x.folder.createFile('source-private.json',JSON.stringify({senderAuthenticated:true,clubMemberAuthenticated:true,externalContributionAtReceipt:false,aiConsentActive:true,
-    autoConsentAtReceipt:true,requiresClarification:false,source:{sender,subject:'Test Mule',
-      excerpt:'Test Mule\n1 oz syrup\n1 oz juice\nStir.',receivedAt:'2026-10-09T00:30:00Z'},
-    attachmentManifest:{items:[],held:false}}));
-  x.folder.createFile('draft-private.json',JSON.stringify({category:'cocktail',title:'Test Mule',summary:'Test',
-    eventDate:'',quoteVerbatim:'',riskFlags:[],recipe:{drinkIngredients:['1 oz syrup','1 oz juice'],syrupIngredients:[],steps:['Stir.']}}));
-  let dispatchCount=0;
-  x.context.UrlFetchApp.fetch=(url)=>{
-    if(url.includes('/dispatches')){dispatchCount++;return{getResponseCode:()=>204}}
-    const saved=JSON.parse(x.files.get('approval-private.json').getBlob().getDataAsString());
-    if(url.includes('raw.githubusercontent.com'))return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({schemaVersion:1,entries:[saved.entry],approvals:[saved.publication]})};
-    if(url.includes('stammtischbrewery.com'))return {getResponseCode:()=>200,getContentText:()=>'<article id="'+saved.entry.id+'"></article>'};
-    throw new Error('Unexpected test URL');
+  x.files.delete('source-private.json');
+  const recipe='Test Mule\n1 oz syrup\n1 oz juice\nStir.';
+  const message={getId:()=>messageId,getFrom:()=>sender,getDate:()=>new Date('2026-10-09T00:29:00Z'),
+    getSubject:()=> 'Test Mule',getPlainBody:()=>recipe,getAttachments:()=>[],getHeader:()=> '',
+    getRawContent:()=> 'Authentication-Results: mx.google.com; dkim=pass header.d=example.test\n\nOffline fixture'};
+  const activation=Date.parse(x.props.ANNALS_ACTIVATED_AT), allowed=x.props.ANNALS_ALLOWED_SENDERS.split(',');
+  assert.equal(x.context.annalsStageProduction_(message,activation,allowed),'staged');
+  assert.equal(x.context.annalsStageProduction_(message,activation,allowed),'duplicates');
+  assert.equal(mail.shift()[1],'Annals submission received');
+  assert.equal(JSON.parse(x.files.get('original-email-private.json').getBlob().getDataAsString()).body,recipe);
+  const modelResult={category:'cocktail',title:'Test Mule',summary:'Test',eventDate:'',quoteVerbatim:'',riskFlags:[],
+    imageSafety:{kind:'none',safeToPublish:false,altText:''},
+    interpretation:{intent:'recipe',speakerId:'unknown',evidenceField:'body'},
+    recipe:{drinkIngredients:['1 oz syrup','1 oz juice'],syrupIngredients:[],steps:['Stir.']}};
+  let dispatchCount=0,liveCard='alias',reserveFailure='before',serveCalls=0,assessments=0;
+  const originalWrite=x.context.annalsWriteOnce_;
+  x.context.annalsWriteOnce_=(folder,name,value)=>{
+    if(name==='published-email-private.json'&&reserveFailure){
+      const type=reserveFailure;reserveFailure=null;
+      if(type==='after')originalWrite(folder,name,value);
+      throw new Error('Fictional interruption at the mail reservation');
+    }
+    return originalWrite(folder,name,value);
   };
-  assert.equal(x.context.annalsAutoPublishCandidate_(id),true);
+  x.context.UrlFetchApp.fetch=(url,options)=>{
+    if(url.includes('api.openai.com')){
+      assessments++;
+      assert.equal(JSON.parse(options.payload).store,false);
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'completed',output:[{
+        type:'message',content:[{type:'output_text',text:JSON.stringify(modelResult)}]
+      }]})};
+    }
+    if(url.includes('/dispatches')){dispatchCount++;return{getResponseCode:()=>204}}
+    serveCalls++;
+    const saved=JSON.parse(x.files.get('approval-private.json').getBlob().getDataAsString());
+    const archive=JSON.stringify({schemaVersion:1,entries:[saved.entry],approvals:[saved.publication]});
+    const rendered=buildPublishedAnnals([saved.entry],[saved.publication],'p'.repeat(40)).html;
+    if(url.includes('data/annals-approved.json'))return {getResponseCode:()=>200,getContentText:()=>archive};
+    const html=liveCard==='alias'?'<p id="'+saved.entry.id+'">Relocated</p>':
+      liveCard==='stale'?rendered.replace(saved.receipt.contentSha256,'f'.repeat(64)):rendered;
+    return {getResponseCode:()=>200,getContentText:()=>html};
+  };
+  assert.equal(x.context.annalsProcessConsentedText_(id,null),true);
+  assert.equal(assessments,1);
+  assert.equal(dispatchCount,1);
+  assert.equal(x.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(x.files.has('auto-live-verification-private.json'),false);
+  liveCard='stale';
+  assert.equal(x.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(mail.length,0);
+  liveCard='exact';
   assert.equal(x.context.annalsVerifyAutomaticPublications_(3),1);
-  assert.equal(JSON.parse(x.files.get('auto-live-verification-private.json').getBlob().getDataAsString()).state,'verified_live');
+  const liveFile=x.files.get('auto-live-verification-private.json');
+  const verified=JSON.parse(liveFile.getBlob().getDataAsString());
+  assert.equal(verified.state,'verified_live');
+  assert.equal(verified.confirmationPending,true);
+  assert.equal(x.files.has('published-email-private.json'),false);
+  assert.equal(mail.length,0);
+  const beforeRecovery=serveCalls;
+  assert.equal(x.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(mail.length,1);
+  assert.ok(mail[0][2].includes('annal-'+id.slice(0,24)));
+  assert.equal(serveCalls,beforeRecovery);
   assert.equal(x.context.annalsVerifyAutomaticPublications_(3),0);
   assert.equal(mail.length,1);
   assert.equal(dispatchCount,1);
+
+  // Existing witnesses with no new pending bit never reopen old mail.
+  x.files.delete('published-email-private.json');
+  liveFile.setContent(JSON.stringify({...verified,confirmationPending:undefined}));
+  x.context.annalsVerifyAutomaticPublications_(3);
+  assert.equal(mail.length,1);
+  // A persisted reservation, even if its write throws, is not replayable.
+  liveFile.setContent(JSON.stringify(verified));
+  reserveFailure='after';
+  x.context.annalsVerifyAutomaticPublications_(3);
+  assert.ok(x.files.has('published-email-private.json'));
+  x.context.annalsVerifyAutomaticPublications_(3);
+  assert.equal(mail.length,1);
 });
 
 test('empty inbox still resumes one private AI draft with no nested script-lock acquisition', () => {
@@ -1492,7 +1552,8 @@ test('live-verification scan resumes beyond bounded pages without redispatch or 
   const signature='invented-public-signature-only-for-offline-scan-fixture',mode='standing-consent-text-v1';
   x.stores[target].set('approval-private.json',JSON.stringify({entry:e,approvalMode:mode,publicationState:'dispatch_accepted',receipt:{approvedAt:'2026-10-09T00:10:00Z',contentSha256:contentDigest(e)},publication:{signature}}));
   x.context.GmailApp={...(x.context.GmailApp||{}),sendEmail(){}};
-  x.context.UrlFetchApp.fetch=(url,options)=>{assert.equal(options.method,'get');gets.push(url);return{getResponseCode:()=>200,getContentText:()=>url.includes('raw.githubusercontent.com')?JSON.stringify({entries:[e],approvals:[{entryId:e.id,mode,signature}]}):'<article id="'+e.id+'"></article>'};};
+  x.context.UrlFetchApp.fetch=(url,options)=>{assert.equal(options.method,'get');gets.push(url);return{getResponseCode:()=>200,getContentText:()=>url.includes('raw.githubusercontent.com')?JSON.stringify({entries:[e],approvals:[{entryId:e.id,mode,signature}]}):
+    '<article class="annal-entry" id="'+e.id+'" data-annal-content-sha256="'+contentDigest(e)+'"></article>'};};
   const results=[];
   do{const before=x.visited();results.push(x.context.annalsVerifyAutomaticPublications_(3));assert.ok(x.visited()-before<=12);}while(x.props.ANNALS_VERIFY_CURSOR);
   assert.deepEqual(results,[0,0,1]);assert.equal(gets.length,2);
@@ -2053,7 +2114,8 @@ test('the scheduled queue retains a rejected destination and only verifies a sep
       entries:[saved.entry],approvals:[saved.publication]
     })};
     assert.match(url,/^https:\/\/stammtischbrewery\.com\/annals\.html/);
-    return {getResponseCode:()=>200,getContentText:()=>live?'id="'+saved.entry.id+'"':''};
+    return {getResponseCode:()=>200,getContentText:()=>live?buildPublishedAnnals([saved.entry],[saved.publication],
+      reviewed.props.ANNALS_PUBLISH_SIGNING_KEY).html:''};
   };
   assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),0);
   assert.equal(messages.length,0);
