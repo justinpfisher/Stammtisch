@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import Production from './ProductionCore.js';
 import HistoryNarrative from './HistoryNarrative.js';
+import History from './HistoryCore.js';
 
 // Public, source-bound projection for Club History. The signed publisher owns additions.
 export const CHAPTER_IDS = Object.freeze(['origins', 'gatherings', 'assemblies', 'traditions']);
@@ -85,6 +86,7 @@ export function validateBoundHistory(value) {
     if (!Array.isArray(records) || !records.length || records.length > 40 ||
         records.some(r=>!exact(r,['entryId','digest','target']) ||
           typeof r.entryId!=='string' || !annalId.test(r.entryId) ||
+          Object.hasOwn(History.christischArchive,r.entryId) ||
           typeof r.digest!=='string' || !sha.test(r.digest) || typeof r.target!=='string' || !slug.test(r.target)) ||
         new Set(records.map(r=>r.entryId)).size!==records.length)
       throw Error('Invalid Annals relocation');

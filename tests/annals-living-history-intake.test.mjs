@@ -325,6 +325,9 @@ test('a single informal weekday practice does not also create an Annals card',()
 test('ordinary episodic recollections and recipes keep their independent Annals route',()=>{
   const f=destinationFixture(), route=f.cx.AnnalsProduction.requiresEditorialDestination;
   assert.equal(route({subject:'Club tradition',excerpt:'Club members often share a Bright Note each Wednesday.'},'club_history'),true);
+  assert.equal(route({subject:'Club tradition',excerpt:'Club members often share a Bright Note each Wednesday. It is a cheerful practice.'},'club_history'),true);
+  assert.equal(route({subject:'A Bright Note',excerpt:'Every Wednesday the company shares a Bright Note.'},'club_history'),true);
+  assert.equal(route({subject:'The monthly gathering',excerpt:'The monthly gathering happened yesterday.'},'club_history'),false);
   assert.equal(route({subject:'Club origins',excerpt:'The Club began with monthly dinners.'},'club_history'),true);
   assert.equal(route({subject:'One dinner',excerpt:'Last Wednesday the Club shared a toast before dinner.'},'club_history'),false);
   assert.equal(route({subject:'Club tradition',excerpt:'Club members often share a Bright Note each Wednesday. Last Wednesday the Club shared a toast.'},'club_history'),false);

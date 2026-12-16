@@ -100,18 +100,20 @@ var AnnalsProduction = (function () {
     return result;
   }
   var weekday = 'Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday';
-  var recurringPractice = new RegExp('\\b(?:each|every|most)\\s+(?:'+weekday+'|week|month|year|gathering|meeting)\\b|\\b(?:weekly|monthly|annually|customarily)\\b','i');
+  var recurringPractice = new RegExp('\\b(?:(?:each|every|most)\\s+(?:'+weekday+'|week|month|year|gathering|meeting)|weekly|annually|customarily)\\b','i');
+  var particularOccasion = new RegExp(
+    '\\b(?:(?:last|this past|that|one)\\s+(?:'+weekday+'|evening|night|gathering|meeting)|yesterday|on \\d{4}-\\d{2}-\\d{2}|on (?:January|February|March|April|May|June|July|August|September|October|November|December) \\d{1,2})\\b','i');
   function requiresEditorialDestination(source,category) {
     if (!source || !['club_history','monthly_gathering','assembly','artefact','miscellany','uncategorised'].includes(category)) return false;
     var subject=String(source.subject||'').trim(), body=String(source.excerpt||'').trim();
-    // A narrow guard for single-practice or development accounts. A dated or
-    // separately narrated episode still gets its own ordinary assessment.
-    if (!body || /[.!?]["'”’]?\s+\S|\n\s*\n/.test(body) ||
-        /\b(?:last|this past|one)\s+(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|night|time|year)\b/i.test(body)) return false;
-    return recurringPractice.test(body) && /\b(?:members|company|club|we)\b/i.test(body) &&
-      /\b(?:usually|often|generally|regularly|now|tradition|custom|practice)\b/i.test(subject+' '+body) ||
-      /^(?:the\s+)?(?:(?:club|stammtisch)(?:'s)?\s+)?(?:origins|founding|club history|history of (?:the club|stammtisch))\s*[:.!]?$/i.test(subject) &&
-      /\b(?:began|founded|started|grew|developed|became|adopted|changed)\b/i.test(body);
+    var text=subject+'\n'+body;
+    // Distinguish an actual occasion from extra sentences describing a custom.
+    var recurring=recurringPractice.test(body) ||
+      /\b(?:often|usually|regularly)\b[^.!?]*\b(?:on\s+(?:Mondays|Tuesdays|Wednesdays|Thursdays|Fridays|Saturdays|Sundays)|once a month)\b/i.test(body);
+    if(recurring && /\b(?:members|company|club|we)\b/i.test(body) && !particularOccasion.test(text)) return true;
+    return /^(?:the\s+)?(?:(?:club|stammtisch)(?:'s)?\s+)?(?:origins|founding|club history|history of (?:the club|stammtisch))\s*[:.!]?$/i.test(subject) &&
+      /\b(?:began|founded|started|grew|developed|became|adopted|changed)\b/i.test(body) &&
+      !/\b(?:yesterday|last (?:night|week))\b/i.test(body);
   }
   function destinationPlan(raw) {
     keys(raw,['annals','integrations']);

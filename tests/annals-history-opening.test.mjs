@@ -550,6 +550,10 @@ test('a published Observance is verified before its exact old card can be retire
   assert.equal(serial(retired.annalsRelocations),serial([relocation]));
   assert.equal(serial(retired.observances),serial(replacement.observances));
   const render=document=>buildPublishedAnnals(f.publicRecords.entries,f.publicRecords.approvals,publicKey,document).html;
+  const legacy=f.publicRecords.approvals[0];
+  assert.throws(()=>render({...retired,annalsRelocations:[{
+    entryId:legacy.entryId,digest:legacy.contentSha256,target:'christisch'
+  }]}),/Invalid Annals relocation/);
   assert.ok(render(replacement).includes(card));
   assert.ok(!render(retired).includes(card));
   assert.ok(render(retired).includes('href="history.html#'+relocation.target+'"'));
