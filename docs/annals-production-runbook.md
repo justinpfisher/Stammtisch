@@ -67,11 +67,21 @@ Christisch treatments are verified live, use the separate retirement preview. Th
 the two neutral legacy links and the retained signed archive. An uncertain dispatch stays
 in the existing journal for reconciliation.
 
-Once the combined edition and retirement have been verified, the same one-shot assessment
-can propose Annals, Observances, History or private retention. Match editorial changes to
-the exact assessed source and current standing rights. Keep unpublished source evidence
-and the source-to-destination record private. An archive-only receipt ends processing
-without a public link. An accepted editorial dispatch that is still unverified after 24
-hours has a private owner alert. The contributor's publication receipt contains only
-verified links. A genuine contribution is needed to qualify unattended publication.
-Verify the public release and ordinary scheduled execution separately.
+The one-shot assessment can propose Annals, Observances, History or private retention.
+History targets are chapter IDs and carry no heading or cadence. Each integration needs
+an exact source sentence and current standing rights. If a completed response contains a
+malformed integration, an independently eligible plain-text Annals entry can still use the
+screened original when the assessment selected Annals and the source permits it. The
+scheduled scan can recover the same case from a previously retained response. Keep the
+original, provider attempt and response intact. No second provider request is needed.
+
+An integration-only response that cannot be grounded belongs in the owner's existing
+exception queue. An archive-only receipt ends processing quietly. Technical validation,
+storage and pending website verification go to the owner. Contact the contributor when
+there is a material source, consent or rights question, or when the public link is verified.
+Use the private operation, reason and provider status to diagnose the stopped stage.
+Before recovering an item, reconcile any prior signed dispatch and the live result.
+The scheduled verifier also closes an owner-reviewed original-text recovery when the
+matching destination error, accepted dispatch, signed archive and website are evidenced.
+It uses the same once-only publication confirmation. Verify the public release and
+ordinary scheduled execution separately.

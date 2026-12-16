@@ -237,20 +237,15 @@ test('owner verification declines remote reads for incomplete original approval 
 });
 
 
-test('accepted-but-unverified publication status is truthful and retains once-only contributor notices',()=>{
+test('a genuine contributor hold sends only one notice without disclosing private review details',()=>{
   const f=fixture(),sent=[];
   f.ctx.GmailApp={sendEmail:(address,subject,body)=>sent.push({address,subject,body})};
-  assert.equal(f.ctx.annalsNotifyContributorHeld_({},'accepted_dispatch_unverified'),true);
+  assert.equal(f.ctx.annalsNotifyContributorHeld_({}),true);
   assert.equal(sent.length,1);
-  assert.match(sent[0].subject,/awaiting website confirmation/);
-  assert.match(sent[0].body,/accepted for publication/);
-  assert.doesNotMatch(sent[0].body,/private exception needs review/);
+  assert.match(sent[0].subject,/needs attention/);
+  assert.match(sent[0].body,/private exception needs review/);
+  assert.doesNotMatch(sent[0].body,/https?:|accepted for publication/);
   assert.equal(f.records.get('contributor-hold-notice-private.json').state,'sent');
-  assert.equal(f.ctx.annalsNotifyContributorHeld_({},'accepted_dispatch_unverified'),false);
+  assert.equal(f.ctx.annalsNotifyContributorHeld_({}),false);
   assert.equal(sent.length,1);
-  const h=fixture(),held=[];
-  h.ctx.GmailApp={sendEmail:(address,subject,body)=>held.push({subject,body})};
-  assert.equal(h.ctx.annalsNotifyContributorHeld_({}),true);
-  assert.match(held[0].subject,/needs attention/);
-  assert.match(held[0].body,/private exception needs review/);
 });

@@ -429,9 +429,10 @@ function annalsAckOnce_(folder, sender, itemId, state) {
   annalsFile_(folder, 'acknowledgement-private.json').setContent(JSON.stringify(record));
   return record.delivery === 'sent';
 }
-function annalsRecordAttemptOutcome_(folder, reason, httpStatus) {
+function annalsRecordAttemptOutcome_(folder, reason, httpStatus, operation) {
   var outcome = { state: 'held', reason: reason, at: new Date().toISOString() };
   if (Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599) outcome.httpStatus = httpStatus;
+  if (operation === 'validate_destination_plan') outcome.operation = operation;
   try {
     if (!annalsFile_(folder, 'ai-outcome-private.json')) annalsWriteOnce_(folder, 'ai-outcome-private.json', outcome);
   } catch (ignored) { /* Never replace the safe generic failure with private storage details. */ }
@@ -864,6 +865,71 @@ function annalsDraftRecoveryVerifiedLive_(folder, id) {
       AnnalsProduction.serial(proof) === AnnalsProduction.serial(saved.publication);
   } catch (ignored) { return false; } // An unreadable receipt cannot suppress a notice.
 }
+function annalsOriginalTextDestinationFallback_(source,id,draft) {
+  if (!draft || !['club_history','monthly_gathering','assembly','artefact','miscellany'].includes(draft.category) ||
+      draft.riskFlags.length || !['anecdote','description','other'].includes(draft.interpretation.intent) ||
+      !source.attachmentManifest || !Array.isArray(source.attachmentManifest.items) ||
+      source.attachmentManifest.items.length || !annalsOrdinaryPublicationAllowed_(source)) return null;
+  var original=source.source, text=original.subject+'\n'+original.excerpt;
+  if (/\b(?:private|off the record|between us|for your eyes only|archive only|internal only|not for (?:publication|the website|sharing)|(?:do not|don't|don’t|never|please avoid) (?:publish|post|share|circulate))\b/i.test(text)) return null;
+  if (/\b(?:only|exclusively|solely)\s+(?:in|on|for)\s+(?:the\s+)?(?:club\s+)?(?:history|observances)\b|\b(?:history|observances)\s+(?:only|exclusively|solely)\b|\b(?:no|not (?:for|in)|leave (?:it|this) out of)\s+(?:the\s+)?annals\b/i.test(text)) return null;
+  // The ordinary policy publishes screened text from the original, and never a
+  // rejected integration, model summary, quote, inferred date or image.
+  return AnnalsAuto.propose(source,draft,id,null).eligible ? draft : null;
+}
+function annalsRetainedDestinationFailure_(folder,id,source) {
+  if (!source || source.sourceId!==id || (source.attachmentManifest||{}).items?.length!==0) return null;
+  var outcome=annalsRead_(folder,'ai-outcome-private.json');
+  if (!outcome || outcome.reason!=='invalid_response'&&outcome.operation!=='validate_destination_plan' ||
+      !annalsOrdinaryPublicationAllowed_(source)) return null;
+  var attempt=annalsRead_(folder,'ai-attempt-private.json'), evidence=annalsRead_(folder,'ai-response-private.json');
+  if (!attempt || attempt.state!=='attempt_reserved' || attempt.model!==AnnalsProduction.MODEL ||
+      attempt.processingConsent!==true || attempt.imageInputCount!==0 ||
+      !attempt.destinationContext || !/^[a-f0-9]{64}$/.test(attempt.historyRequestSha256) ||
+      attempt.submittedText!==annalsAiSafeSourceText_(source) || !evidence ||
+      evidence.httpStatus!==200 || evidence.model!==attempt.model || evidence.destinationAssessmentSignature ||
+      typeof evidence.responseText!=='string' || evidence.responseText.length>100000 ||
+      !Number.isFinite(Date.parse(attempt.at)) || !Number.isFinite(Date.parse(evidence.receivedAt)) ||
+      Date.parse(attempt.at)<Date.parse(source.source.receivedAt) ||
+      Date.parse(evidence.receivedAt)<Date.parse(attempt.at) || Date.parse(evidence.receivedAt)>Date.now()) return null;
+  var assessment;
+  try { assessment=AnnalsProduction.inspectDestinationResponse(JSON.parse(evidence.responseText),false); }
+  catch (ignored) { return null; } // A different draft failure is outside this recovery.
+  return assessment.destinationError ? {assessment:assessment,attempt:attempt,evidence:evidence} : null;
+}
+function annalsRecoverRetainedDestinationDraft_(folder,id,source) {
+  var failure=annalsRetainedDestinationFailure_(folder,id,source);
+  if (!failure || ['review-private.json','history-review-private.json','auto-decision-private.json','approval-private.json',
+      'publication-dispatch-private.json','destination-disposition-private.json','removal-private.json'].some(function(name){
+        return annalsFile_(folder,name);
+      })) return false;
+  var assessment=failure.assessment;
+  var draft=annalsOriginalTextDestinationFallback_(source,id,assessment.draft);
+  if (!draft) return false;
+  var recovery={
+    operation:'validate_destination_plan', reason:assessment.destinationError,
+    sourceSha256:annalsHash_(AnnalsProduction.serial(source)),
+    requestSha256:failure.attempt.historyRequestSha256, responseSha256:annalsHash_(failure.evidence.responseText)
+  };
+  var prior=annalsRead_(folder,'draft-recovery-private.json');
+  if (prior && !Object.keys(recovery).every(function(key){return prior[key]===recovery[key];})) return false;
+  if (!prior) annalsWriteOnce_(folder,'draft-recovery-private.json',Object.assign({at:new Date().toISOString()},recovery));
+  annalsWriteOnce_(folder,'draft-private.json',draft);
+  return true;
+}
+function annalsReviewedDestinationRecovery_(folder,id,saved) {
+  if (!saved.entry || saved.entry.id!=='annal-'+id.slice(0,24) || saved.approvalMode!==undefined ||
+      !saved.receipt || !saved.publication || saved.receipt.reviewedBy!==annalsServiceOwner_() ||
+      saved.entry.category==='quotation' || saved.entry.category==='cocktail' || saved.entry.photo || saved.entry.photos ||
+      !annalsFile_(folder,'ai-outcome-private.json') || annalsFile_(folder,'quarantine-private.json') ||
+      annalsFile_(folder,'removal-private.json') || annalsFile_(folder,'correction-approval-private.json')) return null;
+  var receipt=annalsRead_(folder,'publication-dispatch-private.json');
+  if (!receipt || receipt.state!=='accepted' || !annalsPrivateReceiptValid_(saved.entry,saved.receipt)) return null;
+  var source=annalsRead_(folder,'source-private.json');
+  if (!annalsRetainedDestinationFailure_(folder,id,source)) return null;
+  var proof=annalsPublicApproval_(saved.entry,saved.receipt,annalsProps_().getProperty('ANNALS_PUBLISH_SIGNING_KEY')||'');
+  return proof && AnnalsProduction.serial(proof)===AnnalsProduction.serial(saved.publication) ? source : null;
+}
 function annalsResumeConsentedDrafts_(limit) {
   var p = annalsProps_(), cursor = p.getProperty('ANNALS_DRAFT_CURSOR');
   var folders = cursor ? DriveApp.continueFolderIterator(cursor) : annalsRoot_().getFolders(), done = 0, checked = 0;
@@ -897,17 +963,29 @@ function annalsResumeConsentedDrafts_(limit) {
         if (annalsDraftRecoveryVerifiedLive_(folder, id)) continue;
         if (!ownerNotice) annalsNotifyDraftReady_(folder);
         else {
-          // Older holds already have an owner notice. Give the verified member
-          // the missing once-only status without rewriting old evidence or
-          // repeating a provider or publication attempt.
-          try { annalsNotifyContributorHeld_(folder); } catch (ignored) {}
+          // Backfill a member status only for a recorded member-facing reason.
+          var notice=annalsRead_(folder,'draft-notice-private.json');
+          var decision=notice&&!notice.reason?annalsRead_(folder,'auto-decision-private.json'):null;
+          if (notice && annalsDraftNoticeRequiresMember_(notice.reason||(decision&&decision.reason))) {
+            try { annalsNotifyContributorHeld_(folder); } catch (ignored) {}
+          }
         }
       }
       continue;
     }
     // A fresh legitimate submission has one normal processing hour before
     // a persistent pre-draft hold needs the owner's attention.
-    var preDraftHold = annalsFile_(folder,'ai-attempt-private.json') ? 'incomplete_ai_attempt' :
+    var hasAttempt=!!annalsFile_(folder,'ai-attempt-private.json');
+    if (hasAttempt) {
+      try {
+        if (annalsRecoverRetainedDestinationDraft_(folder,id,source)) {
+          annalsAutoAttemptSafe_(folder,id,undefined,source);
+          done++;
+          continue;
+        }
+      } catch (ignored) { /* A private read can recover on a later ordinary pass. */ }
+    }
+    var preDraftHold = hasAttempt ? 'incomplete_ai_attempt' :
       source.senderAuthenticated !== true ? 'sender_unverified' :
       !annalsOrdinaryAiAllowed_(source) ? 'standing_permission_missing' :
       source.source.sourceTruncated || source.source.subjectTruncated || source.source.excerptTruncated ? 'source_incomplete' :
@@ -1441,7 +1519,7 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
     }
     // Retain the bounded original response even when validation holds it.
     // This private evidence never leaves Drive and permits no second AI call.
-    var responseText, candidate;
+    var responseText, candidate, destinationError;
     try {
       responseText = response.getContentText();
       if (typeof responseText !== 'string' || responseText.length > 100000) {
@@ -1452,7 +1530,16 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
         receivedAt: new Date().toISOString(), httpStatus: status,
         model: AnnalsProduction.MODEL, responseText: responseText
       };
-      try { candidate=AnnalsProduction.response(JSON.parse(responseText),images.length>0,!!destinationContext); }
+      try {
+        var returned=JSON.parse(responseText);
+        if (destinationContext) {
+          var assessment=AnnalsProduction.inspectDestinationResponse(returned,images.length>0);
+          destinationError=assessment.destinationError;
+          if (destinationError) evidence.destinationValidation={operation:'validate_destination_plan',reason:destinationError};
+          candidate=destinationError ?
+            annalsOriginalTextDestinationFallback_(source,id,assessment.draft) : assessment.draft;
+        } else candidate=AnnalsProduction.response(returned,images.length>0);
+      }
       catch(ignored) { /* Archive the exact response before reporting the hold. */ }
       if(candidate&&candidate.historyNarrative){
         var signature=null;
@@ -1463,7 +1550,7 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
         if(signature)evidence.historyAssessmentSignature=signature;
         else delete candidate.historyNarrative;
       }
-      if(candidate&&destinationContext){
+      if(candidate&&destinationContext&&!destinationError){
         var routeProof=typeof annalsDestinationAssessmentSignature_==='function'&&
           annalsDestinationAssessmentSignature_(id,source,attempt,responseText,candidate.destinationPlan);
         if(routeProof)evidence.destinationAssessmentSignature=routeProof;
@@ -1475,7 +1562,8 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
       throw new Error('AI attempt held; no automatic retry');
     }
     if(!candidate){
-      annalsRecordAttemptOutcome_(f, 'invalid_response');
+      annalsRecordAttemptOutcome_(f,destinationError||'invalid_response',200,
+        destinationError?'validate_destination_plan':undefined);
       throw new Error('AI attempt held; no automatic retry');
     }
     try { annalsWriteOnce_(f, 'draft-private.json', candidate); }
@@ -1519,7 +1607,7 @@ function annalsProcessConsentedText_(id,historyContext) {
   if (!dispatched) annalsNotifyDraftReady_(annalsFolder_(id));
   return true;
 }
-function annalsNotifyContributorHeld_(folder,noticeKind) {
+function annalsNotifyContributorHeld_(folder) {
   var source=annalsRead_(folder,'source-private.json'),p=annalsProps_(),
     sender=source&&source.source&&String(source.source.sender||'').toLowerCase();
   var allowed = AnnalsPilot.allowedSenders(p.getProperty('ANNALS_ALLOWED_SENDERS') || '');
@@ -1533,16 +1621,19 @@ function annalsNotifyContributorHeld_(folder,noticeKind) {
     {state:'attempted_once',at:new Date().toISOString()});
   var delivery='unknown_no_retry';
   try {
-    GmailApp.sendEmail(sender,noticeKind==='accepted_dispatch_unverified' ?
-      'Stammtisch Annals — awaiting website confirmation' : 'Your Stammtisch Annals submission needs attention',
-      noticeKind==='accepted_dispatch_unverified' ?
-        'Your submission was accepted for publication, but our automated website verification is still pending. Do not resend it. We will provide a link after independent verification.' :
+    GmailApp.sendEmail(sender,'Your Stammtisch Annals submission needs attention',
         'Your contribution was received, but publication on the public website has not been confirmed. A private exception needs review. Please do not resend it unless asked. You will receive a separate link when publication is verified.');
     delivery='sent';
   } catch (ignored) {}
   annalsFile_(folder,'contributor-hold-notice-private.json').setContent(
     JSON.stringify({state:delivery,at:new Date().toISOString()}));
   return delivery==='sent';
+}
+function annalsDraftNoticeRequiresMember_(reason) {
+  return ['recipe_measure_or_step_uncertain','material_uncertainty',
+    'private_personal_or_sensitive_content','consent_or_source_missing','source_incomplete',
+    'third_party_quotation_permission','standing_permission_missing','private_source_review',
+    'image_or_source_review','media_context_required','quotation_requires_text_only'].indexOf(reason)>=0;
 }
 function annalsNotifyDraftReady_(folder,preDraftReason,ownerOnly) {
   if (annalsFile_(folder,'draft-notice-private.json'))return false;
@@ -1563,9 +1654,22 @@ function annalsNotifyDraftReady_(folder,preDraftReason,ownerOnly) {
     editorial_destination_unverified:'one proposed History or Observances destination needs source comparison',
     image_or_source_review:'the text requires an image or missing original-source detail',
     sender_unverified:'the sender could not be authenticated',
-    drafting_interrupted:'the draft did not complete, or a private processing limit was reached'
+    drafting_interrupted:'the draft did not complete, or a private processing limit was reached',
+    invalid_response:'the completed provider response failed draft validation',
+    invalid_history_chapter:'the provider returned an invalid History chapter in the destination plan',
+    unexpected_history_metadata:'the provider supplied heading or cadence metadata for a History chapter',
+    invalid_observance_target:'the provider returned an invalid Observance destination',
+    invalid_destination_plan:'the provider returned an invalid destination plan',
+    network_error:'the draft provider request did not return a definite response',
+    provider_response_error:'the draft provider status could not be read',
+    provider_http_error:'the draft provider returned a non-success HTTP status',
+    provider_response_too_large:'the draft response exceeded the private retention bound',
+    response_evidence_unavailable:'the draft response could not be saved in the private journal',
+    private_storage_error:'the validated draft could not be saved in the private journal'
   };
-  var reason=hold&&hold.reason||preDraftReason||'unresolved_processing_exception',
+  var outcome=preDraftReason==='drafting_interrupted'||preDraftReason==='incomplete_ai_attempt'?
+    annalsRead_(folder,'ai-outcome-private.json'):null;
+  var reason=hold&&hold.reason||outcome&&outcome.reason||preDraftReason||'unresolved_processing_exception',
     explanation=Object.prototype.hasOwnProperty.call(safeReasons,reason)?
       safeReasons[reason]:'an eligibility or processing check did not complete';
   annalsWriteOnce_(folder,'draft-notice-private.json',
@@ -1582,7 +1686,9 @@ function annalsNotifyDraftReady_(folder,preDraftReason,ownerOnly) {
   annalsFile_(folder,'draft-notice-private.json').setContent(
     JSON.stringify({state:delivery,at:new Date().toISOString(),reason:reason}));
   // Independent once-only status for the contributor, not a publishing receipt.
-  if(!ownerOnly){try { annalsNotifyContributorHeld_(folder); } catch (ignored) {}}
+  if(!ownerOnly&&annalsDraftNoticeRequiresMember_(reason)){
+    try { annalsNotifyContributorHeld_(folder); } catch (ignored) {}
+  }
   return delivery==='sent';
 }
 function annalsSafeTextForAutoAi_(text) {
@@ -2343,7 +2449,14 @@ function annalsVerifyAutomaticPublications_(limit) {
       continue;
     }
     var saved = annalsRead_(folder, 'approval-private.json');
-    if (!saved || [AnnalsAuto.MODE,AnnalsAuto.QUOTE_MODE,AnnalsMediaPolicy.MODE,'standing-consent-photos-v2'].indexOf(saved.approvalMode) < 0 || saved.publicationState !== 'dispatch_accepted') continue;
+    if (!saved || saved.publicationState !== 'dispatch_accepted') continue;
+    var automatic = [AnnalsAuto.MODE,AnnalsAuto.QUOTE_MODE,AnnalsMediaPolicy.MODE,'standing-consent-photos-v2'].indexOf(saved.approvalMode) >= 0;
+    var reviewedSource = null;
+    if (!automatic) {
+      try { reviewedSource=annalsReviewedDestinationRecovery_(folder,id,saved); }
+      catch (ignored) { /* Unproven manual receipts never trigger a notification. */ }
+      if (!reviewedSource) continue;
+    }
     // A queued/failed Pages run must not remain invisible indefinitely.
     // Private reminder only; never re-dispatch an uncertain publication.
     var approvedAt = Date.parse(saved.receipt && saved.receipt.approvedAt);
@@ -2355,7 +2468,6 @@ function annalsVerifyAutomaticPublications_(limit) {
         'A signed automatic submission remains unverified after 24 hours. Check the existing Annals GitHub Actions and Pages runs. Do not resend blindly.\n\n' +
         p.getProperty('ANNALS_REVIEW_URL') + '?item=' + encodeURIComponent(id)); }
       catch (ignored) {}
-      try { annalsNotifyContributorHeld_(folder,'accepted_dispatch_unverified'); } catch (ignored) {}
     }
     try {
       var query = '?checked=published-' + String(Date.now());
@@ -2381,7 +2493,7 @@ function annalsVerifyAutomaticPublications_(limit) {
         annalsQueueCocktailPhotoJobs_(folder,entry);
       verified++;
       // One delivery attempt only: never repeat mail on uncertain outcomes.
-      var source = annalsRead_(folder, 'source-private.json');
+      var source = reviewedSource || annalsRead_(folder, 'source-private.json');
       if (source && source.source && source.source.sender && !annalsFile_(folder, 'published-email-private.json')) {
         annalsWriteOnce_(folder, 'published-email-private.json', { state: 'attempted_once', at: new Date().toISOString() });
         try { GmailApp.sendEmail(source.source.sender, 'Your Stammtisch Annals entry is published',

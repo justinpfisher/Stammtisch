@@ -860,9 +860,9 @@ test('stale unverified publication privately alerts once and never re-dispatches
   x.context.UrlFetchApp.fetch=()=>({getResponseCode:()=>404});
   assert.equal(x.context.annalsVerifyAutomaticPublications_(3),0);
   assert.equal(x.context.annalsVerifyAutomaticPublications_(3),0);
-  assert.equal(sent.length,2);
+  assert.equal(sent.length,1);
   assert.equal(sent[0][0],'owner@example.test');
-  assert.equal(sent[1][0],'member1@example.test');
+  assert.equal(x.files.has('contributor-hold-notice-private.json'),false);
   assert.equal(JSON.parse(x.files.get('auto-publication-delay-private.json').getBlob().getDataAsString()).state,
     'unverified_after_24h');
 });
@@ -1954,16 +1954,118 @@ test('scheduled recovery keeps the existing notices for pending or unverifiable 
     const x=draftRecoveryNoticeFixture();
     alter(x);
     assert.equal(x.context.annalsResumeConsentedDrafts_(2),0,kind);
-    assert.deepEqual(x.messages.map(m=>m.to),['owner@example.test','member1@example.test'],kind);
+    assert.deepEqual(x.messages.map(m=>m.to),['owner@example.test'],kind);
     assert.equal(x.context.annalsResumeConsentedDrafts_(2),0,kind);
-    assert.equal(x.messages.length,2,kind);
+    assert.equal(x.messages.length,1,kind);
     assert.equal(x.calls.ai,0,kind);
   }
   const legacy=draftRecoveryNoticeFixture();
   legacy.put('draft-notice-private.json',{state:'sent'});
   legacy.files.delete('auto-live-verification-private.json');
   assert.equal(legacy.context.annalsResumeConsentedDrafts_(2),0);
-  assert.deepEqual(legacy.messages.map(m=>m.to),['member1@example.test']);
+  assert.deepEqual(legacy.messages.map(m=>m.to),[]);
+});
+
+test('the scheduled queue recovers a previously rejected destination without another provider call or dispatch',()=>{
+  const id='a'.repeat(64);
+  function setup() {
+    const x=mock(), {context,folder,files,root,props}=x;
+    const source={sourceId:id,senderAuthenticated:true,clubMemberAuthenticated:true,externalContributionAtReceipt:false,
+      aiConsentActive:true,autoConsentAtReceipt:true,imageConsentAtReceipt:false,
+      source:{sender:'member1@example.test',subject:'An imaginary custom',
+        excerpt:'The company tells a story every Wednesday.',receivedAt:'2026-10-08T23:45:00Z'},
+      attachmentManifest:{items:[]}};
+    const raw={...candidate(),category:'club_history',riskFlags:[],title:'From the model',
+      recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]},
+      interpretation:{intent:'description',speakerId:'unknown',evidenceField:'body'},
+      destinationPlan:{annals:true,integrations:[{destination:'history',target:'club_history',
+        heading:'',cadence:'Weekly',field:'subject',span:'An unsupported proposal'}]}};
+    const responseText=JSON.stringify({status:'completed',output:[{
+      type:'message',content:[{type:'output_text',text:JSON.stringify(raw)}]
+    }]});
+    const put=(name,value)=>folder.createFile(name,JSON.stringify(value));
+    files.get('source-private.json').setContent(JSON.stringify(source));
+    put('ai-attempt-private.json',{state:'attempt_reserved',model:core.MODEL,at:'2026-10-09T00:00:00Z',
+      historyRequestSha256:'b'.repeat(64),destinationContext:{baseDigest:'c'.repeat(64)},
+      imageInputCount:0,processingConsent:true,submittedText:context.annalsAiSafeSourceText_(source)});
+    put('ai-response-private.json',{model:core.MODEL,httpStatus:200,responseText,receivedAt:'2026-10-09T00:01:00Z'});
+    put('ai-outcome-private.json',{state:'held',reason:'invalid_response'});
+    put('draft-notice-private.json',{state:'sent',reason:'drafting_interrupted'});
+    context.annalsOrdinaryPublicationAllowed_=()=>true;
+    folder.getName=()=>id;
+    root.getFolders=()=>iter([folder]);
+    props.ANNALS_AUTO_PUBLICATION_ENABLED='true';
+    props.ANNALS_GITHUB_REPOSITORY='justinpfisher/Stammtisch';
+    props.ANNALS_GITHUB_TOKEN='fictional-token';
+    props.ANNALS_PUBLISH_SIGNING_KEY='p'.repeat(40);
+    props.ANNALS_ACTIVATED_AT='2026-10-08T00:00:00Z';
+    context.annalsContributorPortrait_=()=>null;
+    context.GmailApp={sendEmail(){assert.fail('No incident notice should be sent on recovery');}};
+    const dispatches=[];
+    context.annalsDispatchApproved_=(_folder,entry)=>{
+      dispatches.push(entry);
+      put('publication-dispatch-private.json',{state:'accepted'});
+      return true;
+    };
+    return {...x,source,put,dispatches};
+  }
+  const x=setup();
+  const old=x.files.get('ai-response-private.json').getBlob().getDataAsString();
+  assert.equal(x.context.annalsResumeConsentedDrafts_(2),1);
+  assert.equal(x.context.annalsResumeConsentedDrafts_(2),0);
+  assert.equal(x.dispatches.length,1);
+  assert.equal(x.dispatches[0].summary,x.source.source.excerpt);
+  assert.equal(x.dispatches[0].title,x.source.source.subject);
+  assert.equal(x.files.get('ai-response-private.json').getBlob().getDataAsString(),old);
+  assert.equal(JSON.parse(x.files.get('draft-recovery-private.json').getBlob().getDataAsString()).reason,
+    'invalid_history_chapter');
+  assert.equal(x.calls.ai,0);
+  for (const change of [
+    x=>x.put('publication-dispatch-private.json',{state:'unknown_no_retry'}),
+    x=>x.put('review-private.json',{state:'pending'}),
+    x=>x.put('draft-recovery-private.json',{operation:'validate_destination_plan',responseSha256:'d'.repeat(64)}),
+    x=>x.context.annalsOrdinaryPublicationAllowed_=()=>false,
+    x=>x.files.get('source-private.json').setContent(JSON.stringify({
+      ...x.source,source:{...x.source.source,excerpt:'Changed fictional source.'}}))
+  ]) {
+    const held=setup();
+    change(held);
+    assert.equal(held.context.annalsResumeConsentedDrafts_(2),0);
+    assert.equal(held.files.has('draft-private.json'),false);
+    assert.equal(held.dispatches.length,0);
+    assert.equal(held.calls.ai,0);
+  }
+
+  const reviewed=setup();
+  const reviewedSource=reviewed.source.source;
+  const publicEntry={...entry(),category:'club_history',title:reviewedSource.subject,summary:reviewedSource.excerpt,
+    recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]}};
+  const savedReview=reviewed.context.annalsSaveReview('valid',id,publicEntry);
+  const ownerApprovals={publication:true,quotePublication:false,recipeVerified:false,namedAttribution:false,photoPublication:false};
+  assert.equal(reviewed.context.annalsApproveReview('valid',id,savedReview.hash,ownerApprovals,
+    'Owner reviewed the fictional original destination recovery.',true).dispatchAccepted,true);
+  const saved=JSON.parse(reviewed.files.get('approval-private.json').getBlob().getDataAsString());
+  assert.equal(saved.approvalMode,undefined);
+  const messages=[];
+  reviewed.context.GmailApp={sendEmail:(...args)=>messages.push(args)};
+  let live=false;
+  reviewed.context.UrlFetchApp.fetch=(url,options)=>{
+    assert.equal(options.method,'get');
+    if (url.includes('annals-approved.json')) return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({
+      entries:[saved.entry],approvals:[saved.publication]
+    })};
+    assert.match(url,/^https:\/\/stammtischbrewery\.com\/annals\.html/);
+    return {getResponseCode:()=>200,getContentText:()=>live?'id="'+saved.entry.id+'"':''};
+  };
+  assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(messages.length,0);
+  live=true;
+  assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),1);
+  assert.equal(reviewed.context.annalsVerifyAutomaticPublications_(3),0);
+  assert.equal(messages.length,1);
+  assert.match(messages[0][2],new RegExp('annals.html#'+saved.entry.id));
+  assert.equal(reviewed.dispatches.length,1);
+  assert.equal(reviewed.calls.ai,0);
 });
 
 test('persistent safe-source pre-draft holds notify owner and authenticated member exactly once without AI or replay',()=>{
