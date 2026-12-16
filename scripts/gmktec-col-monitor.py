@@ -197,8 +197,11 @@ def reconcile_unqueued_run(api, runs, state, save):
         raise MonitorHealthError(22, "Duplicate unqueued run receipt")
     if not candidates and not owns_run:
         return runs
+    if candidates and any(key not in candidates[0] or candidates[0][key] != value
+                          for key, value in UNQUEUED_RUN.items()):
+        return runs
     try:
-        run = candidates[0] if candidates else api.run(run_id)
+        run = api.run(run_id)
         if any(key not in run or run[key] != value for key, value in UNQUEUED_RUN.items()):
             return runs
         if not api.run_has_no_jobs(run_id):

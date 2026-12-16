@@ -35,6 +35,7 @@ class FakeAPI:
         self.fail = False
         self.jobless = True
         self.direct_run_reads = []
+        self.direct_run_override = None
 
     def enabled(self):
         return self.active
@@ -44,7 +45,7 @@ class FakeAPI:
 
     def run(self, run_id):
         self.direct_run_reads.append(run_id)
-        return dict(m.UNQUEUED_RUN)
+        return dict(self.direct_run_override or m.UNQUEUED_RUN)
 
     def run_has_no_jobs(self, run_id):
         assert run_id == m.UNQUEUED_RUN["id"]
@@ -164,7 +165,7 @@ class SchedulerTests(unittest.TestCase):
         run = dict(m.UNQUEUED_RUN)
         self.state["lastRequestedFingerprint"] = A
         self.state["pending"] = {"request": "1" * 32, "runId": run["id"],
-            "fingerprint": B, "at": "2026-12-07T19:15:11.759301Z"}
+            "fingerprint": B, "at": "2026-12-07T19:15:10.123456Z"}
         self.api.record(age=5)
         self.api.history[0]["created_at"] = (now - timedelta(minutes=5)).isoformat()
         if include_run:
@@ -179,20 +180,23 @@ class SchedulerTests(unittest.TestCase):
                 self.assertEqual({"version": 1, "lastRequestedFingerprint": A, "pending": None},
                                  self.saved[-1])
                 self.assertEqual([], self.api.sent)
-        self.assertEqual([run["id"]], self.api.direct_run_reads)
+        self.assertEqual([run["id"], run["id"]], self.api.direct_run_reads)
         self.assertEqual("dispatched", self.tick(B, now=now + timedelta(minutes=10)))
         self.assertEqual(1, len(self.api.sent))
         self.assertNotEqual("1" * 32, self.api.sent[0])
 
     def test_drifted_run_or_pending_remains_held(self):
-        for changed in ("jobs", "status", "updated_at", "time", "id"):
+        for changed in ("jobs", "status", "updated_at", "direct", "time", "id"):
             with self.subTest(changed=changed):
                 now, run = self.unqueued_fixture()
                 self.api.jobless = changed != "jobs"
+                self.api.direct_run_override = None
                 if changed == "status":
                     run["status"] = "in_progress"
                 elif changed == "updated_at":
                     run["updated_at"] = now.isoformat()
+                elif changed == "direct":
+                    self.api.direct_run_override = {**run, "status": "in_progress"}
                 elif changed == "time":
                     self.state["pending"]["at"] = "2026-12-07T19:14:15Z"
                 elif changed == "id":
