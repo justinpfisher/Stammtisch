@@ -186,7 +186,7 @@ function publishedReadbackFixture({httpStatus=200, pageStatus=200, changedArchiv
         entries:changedArchive?[{...e,title:'Altered test'}]:[e],approvals:[proof]})};
     }
     if(url.includes('stammtischbrewery.com')){
-      return {getResponseCode:()=>pageStatus,getContentText:()=>'<article id="'+e.id+'"></article>'};
+      return {getResponseCode:()=>pageStatus,getContentText:()=>'<article class="annal-entry" id="'+e.id+'" data-annal-content-sha256="'+digest+'"></article>'};
     }
     throw Error('Unexpected public-only domain');
   }};

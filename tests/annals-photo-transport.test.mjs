@@ -209,16 +209,26 @@ test('private final reconciliation needs exact hosted gallery bytes and canonica
 });
 test('a correction needs its own exact hosted archive and markup proof; old IDs and old live markers cannot certify it',()=>{
   const corrected={...entry,title:'Fictional corrected title'},approval=sign(corrected,null),digest=contentDigest(corrected),saved={entry:corrected,publication:approval,receipt:{contentSha256:digest},publicationState:'dispatch_accepted'};
-  const archive=JSON.stringify({entries:[corrected],approvals:[approval]}),html='<article id="'+entry.id+'">Fictional corrected title</article>';
+  const archive=JSON.stringify({entries:[corrected],approvals:[approval]}),html='<article class="annal-entry" id="'+entry.id+'" data-annal-content-sha256="'+digest+'">Fictional corrected title</article>';
   const files=new Map([['correction-approval-private.json',saved]]);let stale=true,assets=true,writes=0;
-  const c=vm.createContext({AnnalsProduction:{serial},annalsRead_:(_,n)=>files.get(n)||null,annalsFile_:(_,n)=>files.get(n)||null,
+  const adapters={AnnalsProduction:{serial},annalsRead_:(_,n)=>files.get(n)||null,annalsFile_:(_,n)=>files.get(n)||null,
     annalsPrivateReceiptValid_:()=>true,annalsHash_:b=>hash(Buffer.from(b)),annalsWriteOnce_:(_,n,v)=>{writes++;files.set(n,v);},
-    UrlFetchApp:{fetch:url=>({getResponseCode:()=>200,getContentText:()=>url.includes('data/annals-approved.json')?archive:url.startsWith('https://stammtischbrewery.com/')&&stale?'<article id="'+entry.id+'">Old caption</article>':html})}});
+    UrlFetchApp:{fetch:url=>({getResponseCode:()=>200,getContentText:()=>url.includes('data/annals-approved.json')?archive:url.startsWith('https://stammtischbrewery.com/')&&stale?'<article id="'+entry.id+'">Old caption</article>':html})}};
+  const c=vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../scripts/annals/Production.gs',import.meta.url),'utf8'),c);
+  Object.assign(c,adapters);
   vm.runInContext(readFileSync(new URL('../scripts/annals/PhotoProduction.gs',import.meta.url),'utf8'),c);c.annalsVerifyPhotoAssets_=()=>assets;
+  let confirmationCalls=0;
+  c.annalsFinishPublicationConfirmation_=(_,id,name,live,isCorrection)=>{
+    assert.equal(name,'correction-live-verification-private.json');
+    assert.equal(live.confirmationPending,true);
+    assert.equal(isCorrection,true);
+    confirmationCalls++;
+  };
   assert.equal(c.annalsVerifyGalleryCorrection_('folder','a'.repeat(64)),false);assert.equal(writes,0);stale=false;assets=false;
   assert.equal(c.annalsVerifyGalleryCorrection_('folder','a'.repeat(64)),false);assets=true;
   assert.equal(c.annalsVerifyGalleryCorrection_('folder','a'.repeat(64)),true);assert.equal(writes,1);
-  assert.equal(c.annalsVerifyGalleryCorrection_('folder','a'.repeat(64)),false);assert.equal(writes,1);
+  assert.equal(c.annalsVerifyGalleryCorrection_('folder','a'.repeat(64)),false);assert.equal(writes,1);assert.equal(confirmationCalls,2);
 });
 test('a fast gallery correction is reconciled even before the original automatic live marker exists',()=>{
   let remaining=true,verified=0;const folder={getName:()=> 'a'.repeat(64)},c=vm.createContext({});

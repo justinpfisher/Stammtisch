@@ -292,14 +292,14 @@ test('unavailable image-dependent previews receive one private owner notice afte
      annalsHasAiSource_:()=>true,annalsAiSafeSourceText_:()=> 'Photo attached.',
      annalsSafeTextForAutoAi_:()=>true,
      annalsProcessConsentedText_:()=>false,
-     annalsNotifyDraftReady_:(_f,reason)=>{notices.push(reason);return true;}
+     annalsNotifyDraftReady_:(_f,reason,ownerOnly)=>{notices.push({reason,ownerOnly});return true;}
    });
    vm.runInContext(script.slice(first,last),c);
    assert.equal(c.annalsResumeConsentedDrafts_(2),0);
    assert.deepEqual(cursor,[['delete','ANNALS_DRAFT_CURSOR']]);
    return notices;
  };
- assert.deepEqual(run(3600001),['image_or_source_review']);
+ assert.deepEqual(run(3600001),[{reason:'image_preview_unavailable',ownerOnly:true}]);
  assert.deepEqual(run(3599999),[]);
  assert.deepEqual(run(7200000,true),[],'independently meaningful text is not a photo-only hold');
  assert.deepEqual(run(7200000,false,true),[],'owner notice is once only');

@@ -340,7 +340,8 @@ function approvedEntryMarkup(entry,editorialManifest,chapterLinks,categoryTitle)
   return '<article class="annal-entry' +
     (entry.category === 'quotation' ? ' annal-remark' : '') +
     (Photos.photos(entry).length ? ' annal-entry--has-photo' : '') +
-    '" id="' + esc(entry.id) + '" data-annals-category="' + esc(entry.category) + '">' +
+    '" id="' + esc(entry.id) + '" data-annals-category="' + esc(entry.category) +
+    '" data-annal-content-sha256="' + contentDigest(entry) + '">' +
     '<header class="annal-entry-head"><div><p class="annal-type">' +
     esc(categoryTitle) + '</p>' + (entry.title ? '<h2 class="annal-entry-title">' +
     text(entry.title) + '</h2>' : '') + date + correction +
