@@ -9,6 +9,7 @@ import pathlib
 import tempfile
 import unittest
 import uuid
+from http.client import IncompleteRead
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).parents[1]
@@ -594,18 +595,20 @@ class CoLPushTests(unittest.TestCase):
         old, new = self.event_data()
         state = self.state(old)
         state["delivery_receipts"] = {"unrelated:1981-01-01": {"outcome": "no_recipients", "create_run": "456"}}
-        ledger = FakeLedger(state)
-        with (mock.patch.object(ledger, "report_delivery", side_effect=TimeoutError("fictional issue unavailable")),
-              mock.patch.object(sender.sys, "stderr", io.StringIO()),
-              mock.patch.object(sender.verify, "same_public_register", return_value=True),
-              mock.patch.object(sender, "historical", return_value=old),
-              mock.patch.object(sender, "create_message", return_value=("accepted", NOTICE)) as create,
-              mock.patch.object(sender, "delivery_outcome", return_value=HANDOFF)):
-            self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "provider_handoff")
-            self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "review_notice_pending")
-        create.assert_called_once()
-        receipts = sender.parse(ledger.record["body"])["delivery_receipts"]
-        self.assertNotIn("review_issue", receipts["unrelated:1981-01-01"])
+        for outage in (TimeoutError("fictional issue unavailable"), IncompleteRead(b"partial")):
+            with self.subTest(outage=type(outage).__name__):
+                ledger = FakeLedger(state)
+                with (mock.patch.object(ledger, "report_delivery", side_effect=outage),
+                      mock.patch.object(sender.sys, "stderr", io.StringIO()),
+                      mock.patch.object(sender.verify, "same_public_register", return_value=True),
+                      mock.patch.object(sender, "historical", return_value=old),
+                      mock.patch.object(sender, "create_message", return_value=("accepted", NOTICE)) as create,
+                      mock.patch.object(sender, "delivery_outcome", return_value=HANDOFF)):
+                    self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "provider_handoff")
+                    self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "review_notice_pending")
+                create.assert_called_once()
+                receipts = sender.parse(ledger.record["body"])["delivery_receipts"]
+                self.assertNotIn("review_issue", receipts["unrelated:1981-01-01"])
 
     def test_provider_opener_refuses_off_origin_redirects(self):
         handler, = [item for item in sender.onesignal_open.__self__.handlers

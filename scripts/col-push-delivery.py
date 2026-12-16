@@ -12,6 +12,7 @@ import sys
 import uuid
 import math
 import unicodedata
+from http.client import HTTPException
 from zoneinfo import ZoneInfo
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
@@ -437,7 +438,7 @@ def report_delivery_reviews(ledger, issue, state):
             try:
                 receipt["review_issue"] = ledger.report_delivery(event_id, receipt)
                 save_checkpoint(ledger, issue, state)
-            except (OSError, RuntimeError, ValueError, KeyError):
+            except (HTTPException, OSError, RuntimeError, ValueError, KeyError):
                 # Preserve the durable provider outcome and retry the owner
                 # notice separately. An issue outage must not stop other alerts.
                 receipt.pop("review_issue", None)
