@@ -1,4 +1,11 @@
 {
+  "annalsRelocations": [
+    {
+      "digest": "2911ccf02ad34ecae0b497b45598bc11e788812b5dda04007a8cf5852908363c",
+      "entryId": "annal-1f29e41e95430b07ae811abd",
+      "target": "observance-tuesday-joy-up"
+    }
+  ],
   "chapters": [
     {
       "heading": "The early days",
@@ -200,7 +207,7 @@
       ]
     }
   ],
-  "revision": 7,
+  "revision": 8,
   "schemaVersion": 3,
-  "updatedAt": "2026-12-16T03:13:21.457Z"
+  "updatedAt": "2026-12-16T03:25:37.168Z"
 }
