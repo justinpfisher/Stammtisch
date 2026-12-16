@@ -206,7 +206,7 @@ class SchedulerTests(unittest.TestCase):
                 elif changed == "direct":
                     self.api.direct_run_override = {**run, "status": "in_progress"}
                 elif changed == "time":
-                    self.state["pending"]["at"] = "2026-12-07T19:14:15Z"
+                    self.state["pending"]["at"] = "2026-12-07T19:15:17Z"
                 elif changed == "id":
                     self.state["pending"]["runId"] = run["id"] + 1
                 before = copy.deepcopy(self.state)
@@ -322,11 +322,30 @@ class SchedulerTests(unittest.TestCase):
     def test_named_terminal_run_can_age_out_of_list_without_trapping_intent(self):
         run = self.stalled_fixture(9154)
         run.update(status="completed", conclusion="success", display_title=f'CoL GMKtec {"c" * 32}')
-        self.api.history.remove(run)
+        self.api.history = []
         self.assertEqual("unchanged", self.tick(B))
         self.assertEqual(B, self.state["lastRequestedFingerprint"])
         self.assertIsNone(self.state["pending"])
         self.assertEqual([run["id"]], self.api.direct_run_reads)
+        self.assertEqual([], self.api.sent)
+
+    def test_stalled_named_listing_must_match_the_current_direct_run(self):
+        run = self.stalled_fixture(9155, bound=False)
+        run.update(status="completed", conclusion="success")
+        self.api.direct_run_override = {**run, "status": "in_progress", "conclusion": None}
+        before = copy.deepcopy(self.state)
+        with self.assertRaises(m.MonitorHealthError):
+            self.tick(B)
+        self.assertEqual(before, self.state)
+        self.assertEqual([], self.api.sent)
+
+    def test_exact_recovery_accepts_creation_delayed_by_pre_dispatch_reads(self):
+        run = self.stalled_fixture(9156, bound=False)
+        created_at = (m.instant(self.state["pending"]["at"]) + timedelta(seconds=61)).isoformat()
+        run.update(status="completed", conclusion="cancelled", created_at=created_at)
+        self.assertEqual("unchanged", self.tick(A))
+        self.assertEqual(A, self.state["lastRequestedFingerprint"])
+        self.assertIsNone(self.state["pending"])
         self.assertEqual([], self.api.sent)
 
     def test_generic_terminal_run_requires_returned_id_and_qualified_hosted_job(self):

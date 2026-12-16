@@ -270,7 +270,7 @@ def verify_stalled_run(api, listed, pending, recovery):
                 or run["run_attempt"] != 1
                 or (run["display_title"] != title and not (
                     pending["runId"] is not None and run["display_title"] == "Celebration sheet monitor"))
-                or not 0 <= (instant(run["created_at"]) - instant(pending["at"])).total_seconds() <= 30):
+                or instant(run["created_at"]) < instant(pending["at"]).replace(microsecond=0)):
             return None
         if run["status"] == "completed" and run["conclusion"] not in (None, "cancelled", "startup_failure"):
             # A returned run ID can replace the missing title. A successful
@@ -316,10 +316,8 @@ def resolve_pending(api, runs, state, save, now, recovery):
              and listed["display_title"] == title
              and (pending["runId"] is None or listed["id"] == pending["runId"]))
     resolved = None
-    if named and listed["status"] == "completed" and listed["conclusion"] not in (None, "cancelled", "startup_failure"):
-        resolved = listed, listed["conclusion"] != "skipped"
     age = now - instant(pending["at"])
-    if resolved is None and age.total_seconds() >= RECEIPT_WAIT:
+    if age.total_seconds() >= RECEIPT_WAIT:
         if listed is not None or pending["runId"] is not None:
             resolved = verify_stalled_run(api, listed, pending, recovery)
         if resolved is None:
@@ -327,6 +325,8 @@ def resolve_pending(api, runs, state, save, now, recovery):
             if listed is None:
                 raise MonitorHealthError(22, "Dispatch outcome unknown")
             raise MonitorHealthError(23, "Hosted run remains unresolved")
+    elif named and listed["status"] == "completed" and listed["conclusion"] not in (None, "cancelled", "startup_failure"):
+        resolved = listed, listed["conclusion"] != "skipped"
     if resolved is None:
         return None
     run, consumed = resolved
@@ -336,6 +336,8 @@ def resolve_pending(api, runs, state, save, now, recovery):
     save(state)
     if run["status"] != "completed" or run["conclusion"] in ("cancelled", "startup_failure"):
         return [other for other in runs if other["id"] != run["id"]]
+    if listed is None:
+        return [*runs, run]
     return runs
 
 
