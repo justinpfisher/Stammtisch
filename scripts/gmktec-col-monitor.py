@@ -32,6 +32,7 @@ HOUR = 3600
 RECEIPT_WAIT = 1200
 RECOVERY_TIMEOUT = 12
 RETIRED_RUN_LIMIT = 12
+ALERT_LIMIT = 32
 RUN_FIELDS = ("id", "workflow_id", "head_branch", "event", "run_attempt", "status",
               "conclusion", "display_title", "check_suite_id", "head_sha", "created_at",
               "updated_at", "run_started_at")
@@ -49,9 +50,10 @@ UNQUEUED_RUN = {
 
 class MonitorHealthError(RuntimeError):
     """A stable exit code for the existing Windows Task Scheduler history."""
-    def __init__(self, code, message):
+    def __init__(self, code, message, episode=None):
         super().__init__(message)
         self.code = code
+        self.episode = episode
 
 NATIVE_DISPATCH_ALLOWANCE = 180  # Windows task ExecutionTimeLimit.
 HEX = re.compile(r"^[a-f0-9]{64}$")
@@ -111,14 +113,11 @@ class GitHub:
         self.session.headers.update({"Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": API_VERSION})
 
-    def response(self, path, *, payload=None, params=None, timeout=30):
+    def request(self, path, *, payload=None, params=None, timeout=30):
         # No implicit retry or redirect of a potentially accepted POST.
-        return self.session.request("GET" if payload is None else "POST",
+        r = self.session.request("GET" if payload is None else "POST",
             f"https://api.github.com/repos/{REPO}{path}", json=payload, params=params,
             timeout=timeout, allow_redirects=False)
-
-    def request(self, path, *, payload=None, params=None, timeout=30):
-        r = self.response(path, payload=payload, params=params, timeout=timeout)
         if r.status_code != 200:
             raise RuntimeError("GitHub request not confirmed")
         return r.json()
@@ -155,19 +154,13 @@ class GitHub:
         jobs = self.request(f"/actions/runs/{run_id}/jobs", timeout=RECOVERY_TIMEOUT)
         return jobs.get("total_count") == 0 and jobs.get("jobs") == []
 
-    def cancel(self, run_id, *, force):
-        action = "force-cancel" if force else "cancel"
-        response = self.response(f"/actions/runs/{run_id}/{action}", payload={}, timeout=RECOVERY_TIMEOUT)
-        if response.status_code == 202:
-            return "accepted"
-        if response.status_code == 409:
-            message = response.json().get("message")
-            if force and message == "Cannot cancel a workflow run that has not been queued yet.":
-                return "never-queued"
-            if not force and message in ("Cannot cancel a workflow run that is completed",
-                                         "Cannot cancel a workflow run that is completed."):
-                return "completed-conflict"
-        return "unconfirmed"
+    def reconciled(self, run_id):
+        receipt = self.request(f"/actions/runs/{run_id}/jobs", timeout=RECOVERY_TIMEOUT)
+        jobs = receipt["jobs"]
+        if len(jobs) != 1 or jobs[0]["name"] != "monitor" or jobs[0]["conclusion"] != "success":
+            return False
+        steps = {step["name"] for step in jobs[0]["steps"] if step["conclusion"] == "success"}
+        return {"Verify visitor-facing website register", "Upload encrypted baseline and report"} <= steps
 
     def dispatch(self, request_id):
         result = self.request(PATH + "/dispatches", payload={"ref": "main",
@@ -212,9 +205,8 @@ def save_state(path, state):
 
 
 def new_recovery():
-    return {"version": 1, "cancellation": None,
-            "retired": {str(UNQUEUED_RUN["id"]): dict(UNQUEUED_RUN)},
-            "observation": None, "alerts": []}
+    return {"version": 1, "retired": {str(UNQUEUED_RUN["id"]): dict(UNQUEUED_RUN)},
+            "observation": None, "fallbackRunId": None, "alerts": []}
 
 
 class Recovery:
@@ -235,7 +227,7 @@ def load_recovery(path):
     data = json.loads(path.read_text(encoding="utf-8"))
     if (not isinstance(data, dict) or data.get("version") != 1 or set(data) != set(new_recovery())
             or not isinstance(data["retired"], dict) or len(data["retired"]) > RETIRED_RUN_LIMIT
-            or not isinstance(data["alerts"], list) or len(data["alerts"]) > 5):
+            or not isinstance(data["alerts"], list) or len(data["alerts"]) > ALERT_LIMIT):
         raise ValueError("Unknown local recovery state")
     return data
 
@@ -246,12 +238,19 @@ def run_snapshot(run):
     return None
 
 
+def pristine_queue(run):
+    return (run["workflow_id"] == WORKFLOW and run["head_branch"] == "main"
+            and run["event"] == "workflow_dispatch" and run["run_attempt"] == 1
+            and run["status"] == "queued" and run["conclusion"] is None
+            and run["created_at"] == run["updated_at"] == run["run_started_at"])
+
+
 def remove_retired_runs(api, runs, recovery):
     allowed = []
     for run in runs:
         proof = recovery.data["retired"].get(str(run["id"]))
         try:
-            if (proof is not None and proof == run_snapshot(run)
+            if (proof is not None and proof == run_snapshot(run) and pristine_queue(proof)
                     and proof == run_snapshot(api.run(run["id"])) and api.run_has_no_jobs(run["id"])):
                 continue
         except Exception as exc:
@@ -260,7 +259,7 @@ def remove_retired_runs(api, runs, recovery):
     return allowed
 
 
-def recover_stalled_run(api, listed, listed_ids, pending, state, save, recovery):
+def verify_stalled_run(api, listed, pending, recovery):
     run_id = pending["runId"] if pending["runId"] is not None else listed["id"]
     title = f'CoL GMKtec {pending["request"]}'
     try:
@@ -271,55 +270,73 @@ def recover_stalled_run(api, listed, listed_ids, pending, state, save, recovery)
                 or run["run_attempt"] != 1
                 or (run["display_title"] != title and not (
                     pending["runId"] is not None and run["display_title"] == "Celebration sheet monitor"))
-                or not 0 <= (instant(run["created_at"]) - instant(pending["at"])).total_seconds() <= 30
-                or not api.run_has_no_jobs(run_id)):
-            return False
+                or not 0 <= (instant(run["created_at"]) - instant(pending["at"])).total_seconds() <= 30):
+            return None
+        if run["status"] == "completed" and run["conclusion"] not in (None, "cancelled", "startup_failure"):
+            # A returned run ID can replace the missing title. A successful
+            # generic receipt must also show the actual publisher job steps.
+            if (run["display_title"] == title
+                    or run["conclusion"] == "success" and api.reconciled(run["id"])):
+                return run, run["conclusion"] != "skipped"
+        sterile = (run["status"] == "completed" and run["conclusion"] in ("cancelled", "startup_failure")
+                   or pristine_queue(run) and recovery.data["retired"].get(str(run_id)) == run)
+        if sterile and api.run_has_no_jobs(run_id):
+            return run, False
     except Exception as exc:
         raise MonitorHealthError(21, "Stalled run read failed") from exc
+    return None
 
-    retired = recovery.data["retired"]
-    if (retired.get(str(run_id)) == run
-            or run["status"] == "completed" and run["conclusion"] == "cancelled"):
-        state["pending"] = None
-        save(state)
-        return True
-    if (run["status"] != "queued" or run["conclusion"] is not None
-            or run["created_at"] != run["updated_at"] or run["created_at"] != run["run_started_at"]):
-        return False
 
-    cancellation = recovery.data["cancellation"]
-    binding = {"request": pending["request"], "run": run}
-    if cancellation is None or cancellation.get("request") != pending["request"]:
-        stage = "new"
-    elif cancellation.get("run") == run:
-        stage = cancellation.get("stage")
-    else:
-        return False
-    if stage == "never-queued":
-        # The backend explicitly rejected queue membership. Reconfirm the
-        # unchanged direct run and zero jobs above before clearing anything.
-        # Older absent records cannot block the current workflow history.
-        # If a record reappears without proof, the ordinary guard stops it.
-        retired = {key: value for key, value in retired.items()
-                   if key in listed_ids or key == str(run_id)}
-        if len(retired) >= RETIRED_RUN_LIMIT and str(run_id) not in retired:
-            return False
-        recovery.update(retired={**retired, str(run_id): run})
-        state["pending"] = None
-        save(state)
-        return True
-    if stage not in ("new", "completed-conflict"):
-        return False
-
-    force = stage == "completed-conflict"
-    recovery.update(cancellation={**binding, "stage": "force-attempted" if force else "cancel-attempted"})
+def note_hosted_reconciliation(api, runs, after, recovery):
+    # The hosted fallback can prove a fresh register while local intent is
+    # still held. Its success never clears or retries that intent.
+    latest = max((run for run in runs if run["event"] == "schedule"
+                  and run["status"] == "completed" and run["conclusion"] == "success"
+                  and instant(run["created_at"]) > after),
+                 key=lambda run: instant(run["created_at"]), default=None)
+    if latest is None or recovery.data["fallbackRunId"] == latest["id"]:
+        return
     try:
-        result = api.cancel(run_id, force=force)
-    except Exception as exc:
-        raise MonitorHealthError(23, "Cancellation outcome unconfirmed") from exc
-    if (not force and result == "completed-conflict") or (force and result == "never-queued"):
-        recovery.update(cancellation={**binding, "stage": result})
-    return False
+        verified = api.reconciled(latest["id"])
+    except Exception:
+        return
+    if verified:
+        recovery.update(fallbackRunId=latest["id"])
+        print("CoL hosted fallback verified the public register while native dispatch was held")
+
+
+def resolve_pending(api, runs, state, save, now, recovery):
+    pending = state["pending"]
+    title = f'CoL GMKtec {pending["request"]}'
+    candidates = [run for run in runs if run["id"] == pending["runId"] or run["display_title"] == title]
+    if len(candidates) > 1:
+        raise MonitorHealthError(22, "Duplicate request receipt")
+    listed = candidates[0] if candidates else None
+    named = (listed is not None and listed["event"] == "workflow_dispatch"
+             and listed["display_title"] == title
+             and (pending["runId"] is None or listed["id"] == pending["runId"]))
+    resolved = None
+    if named and listed["status"] == "completed" and listed["conclusion"] not in (None, "cancelled", "startup_failure"):
+        resolved = listed, listed["conclusion"] != "skipped"
+    age = now - instant(pending["at"])
+    if resolved is None and age.total_seconds() >= RECEIPT_WAIT:
+        if listed is not None or pending["runId"] is not None:
+            resolved = verify_stalled_run(api, listed, pending, recovery)
+        if resolved is None:
+            note_hosted_reconciliation(api, runs, instant(pending["at"]), recovery)
+            if listed is None:
+                raise MonitorHealthError(22, "Dispatch outcome unknown")
+            raise MonitorHealthError(23, "Hosted run remains unresolved")
+    if resolved is None:
+        return None
+    run, consumed = resolved
+    if consumed and pending["fingerprint"] is not None:
+        state["lastRequestedFingerprint"] = pending["fingerprint"]
+    state["pending"] = None
+    save(state)
+    if run["status"] != "completed" or run["conclusion"] in ("cancelled", "startup_failure"):
+        return [other for other in runs if other["id"] != run["id"]]
+    return runs
 
 
 def tick(api, source, state, save, now, recovery):
@@ -329,59 +346,18 @@ def tick(api, source, state, save, now, recovery):
         runs = api.runs()
     except Exception as exc:
         raise MonitorHealthError(21, "GitHub read failed") from exc
-    listed_ids = {str(run["id"]) for run in runs}
-    pending = state["pending"]
-    if pending is not None and (now - instant(pending["at"])).total_seconds() >= RECEIPT_WAIT:
-        title = f'CoL GMKtec {pending["request"]}'
-        candidates = [run for run in runs if
-                      (pending["runId"] is not None and run["id"] == pending["runId"]) or
-                      (pending["runId"] is None and run["display_title"] == title)]
-        if len(candidates) > 1:
-            raise MonitorHealthError(22, "Duplicate stalled run receipt")
-        matching = candidates[0] if candidates else None
-        # Ordinary named terminal runs continue through the already reviewed
-        # path. The exact exceptional recovery handles only a jobless run.
-        if (matching is not None or pending["runId"] is not None) and not (
-                matching is not None and matching["status"] == "completed"
-                and matching["display_title"] == title and matching["conclusion"] != "cancelled"):
-            if recover_stalled_run(api, matching, listed_ids, pending, state, save, recovery):
-                if matching is not None:
-                    runs = [run for run in runs if run["id"] != matching["id"]]
-                pending = None
-    # Do not remove a known pending run from the list until it passed the
-    # pending-identity checks above. A mismatched local receipt stays held.
-    if pending is None:
-        runs = remove_retired_runs(api, runs, recovery)
-    if pending is not None:
-        matches = [r for r in runs if r["event"] == "workflow_dispatch" and
-                   r["display_title"] == f'CoL GMKtec {pending["request"]}' and
-                   (pending["runId"] is None or r["id"] == pending["runId"])]
-        if len(matches) > 1:
-            raise MonitorHealthError(22, "Duplicate request receipt")
-        if not matches:
-            if (now - instant(pending["at"])).total_seconds() >= RECEIPT_WAIT:
-                raise MonitorHealthError(22, "Dispatch outcome unknown; reconcile exact request before retry")
+    if state["pending"] is not None:
+        runs = resolve_pending(api, runs, state, save, now, recovery)
+        if runs is None:
             return "awaiting-receipt"
-        if matches[0]["status"] != "completed":
-            if (now - instant(matches[0]["created_at"])).total_seconds() >= RECEIPT_WAIT:
-                raise MonitorHealthError(23, "Matching hosted run remained active past the receipt window")
-            return "in-progress"
-        if matches[0]["conclusion"] == "cancelled":
-            if (now - instant(pending["at"])).total_seconds() < RECEIPT_WAIT:
-                return "in-progress"
-            raise MonitorHealthError(23, "Cancelled run may have started")
-        # A completed attempt (even a safe validation hold) consumes this
-        # observation, NOT the publication baseline. Reconcile again hourly.
-        # A pause-skipped run does not consume the observation.
-        if matches[0]["conclusion"] != "skipped" and pending["fingerprint"] is not None:
-            state["lastRequestedFingerprint"] = pending["fingerprint"]
-        state["pending"] = None
-        save(state)
-        runs = remove_retired_runs(api, runs, recovery)
-    if any(r["status"] != "completed" and
-           (now - instant(r["created_at"])).total_seconds() >= RECEIPT_WAIT for r in runs):
-        raise MonitorHealthError(23, "A hosted run remained active past the receipt window")
-    if any(r["status"] != "completed" for r in runs):
+    runs = remove_retired_runs(api, runs, recovery)
+    active = [run for run in runs if run["status"] != "completed"]
+    if active:
+        stale = [run for run in active if (now - instant(run["created_at"])).total_seconds() >= RECEIPT_WAIT]
+        if stale:
+            note_hosted_reconciliation(api, runs, min(instant(run["created_at"]) for run in stale), recovery)
+            episode = "hosted:" + ",".join(sorted(str(run["id"]) for run in stale))
+            raise MonitorHealthError(23, "A hosted run remained active past the receipt window", episode)
         return "in-progress"
     latest = max(runs, key=lambda run: instant(run["created_at"]), default=None)
     interval = HOUR
@@ -437,18 +413,19 @@ def run_observation(api, source, state, save, now, recovery, *, alert=None):
     except MonitorHealthError as exc:
         remember_held_observation(source, recovery)
         pending = state["pending"]
-        episode = pending["request"] if pending is not None else "hosted-monitor"
-        alerts = [entry for entry in recovery.data["alerts"] if entry["episode"] == episode]
-        if any(entry["code"] == exc.code for entry in alerts):
+        episode = pending["request"] if pending is not None else (exc.episode or "hosted-monitor")
+        alerts = recovery.data["alerts"]
+        entry = {"episode": episode, "code": exc.code}
+        if entry in alerts:
             return "hold-already-reported"
         # A failed alert leaves the episode eligible on the next native tick.
         alert(exc.code)
-        recovery.update(alerts=alerts + [{"episode": episode, "code": exc.code}])
+        recovery.update(alerts=(alerts + [entry])[-ALERT_LIMIT:])
         raise
     if result in ("in-progress", "awaiting-receipt"):
         remember_held_observation(source, recovery)
     elif result in ("dispatched", "unchanged"):
-        recovery.update(alerts=[], observation=None, cancellation=None)
+        recovery.update(alerts=[], observation=None, fallbackRunId=None)
     return result
 
 

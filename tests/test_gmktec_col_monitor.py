@@ -36,9 +36,8 @@ class FakeAPI:
         self.jobless = True
         self.direct_run_reads = []
         self.direct_run_override = None
-        self.cancellations = []
-        self.cancel_error = None
-        self.cancel_responses = ["completed-conflict", "never-queued"]
+        self.checked_fallback = []
+        self.fallback_verified = False
 
     def enabled(self):
         return self.active
@@ -53,11 +52,9 @@ class FakeAPI:
     def run_has_no_jobs(self, run_id):
         return self.jobless
 
-    def cancel(self, run_id, *, force):
-        self.cancellations.append((run_id, force))
-        if self.cancel_error:
-            raise self.cancel_error
-        return self.cancel_responses.pop(0)
+    def reconciled(self, run_id):
+        self.checked_fallback.append(run_id)
+        return self.fallback_verified
 
     def dispatch(self, request):
         self.sent.append(request)
@@ -261,7 +258,6 @@ class SchedulerTests(unittest.TestCase):
         emitted = []
         with self.assertRaises(m.MonitorHealthError):
             self.operation(B, emitted)
-        self.assertEqual([(run["id"], False)], self.api.cancellations)
         self.assertEqual(B, self.recovery.data["observation"])
         self.assertEqual(pending, self.state["pending"])
         self.assertEqual([], self.saved)
@@ -271,8 +267,10 @@ class SchedulerTests(unittest.TestCase):
             self.recovery = m.Recovery(m.load_recovery(path), lambda state: m.save_state(path, state))
             self.assertEqual("hold-already-reported", self.operation("d" * 64, emitted))
             self.assertEqual("d" * 64, m.load_recovery(path)["observation"])
-            self.assertEqual([(run["id"], False), (run["id"], True)], self.api.cancellations)
-            self.assertEqual([22], emitted)
+            self.assertEqual([23], emitted)
+            self.assertEqual([], self.api.sent)
+            # The administrator recorded the exact GitHub never-queued proof.
+            self.recovery.update(retired={**self.recovery.data["retired"], str(run["id"]): run})
             self.recovery = m.Recovery(m.load_recovery(path), self.recovery.save)
             self.assertEqual("dispatched", self.operation("d" * 64, emitted))
         self.assertEqual(A, self.saved[0]["lastRequestedFingerprint"])
@@ -288,13 +286,11 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual("unchanged", self.operation("d" * 64, emitted))
         self.assertEqual([new_request], self.api.sent)
 
-    def test_accepted_cancellation_waits_for_terminal_zero_job_receipt(self):
+    def test_recovery_requires_terminal_zero_job_receipt(self):
         run = self.stalled_fixture(9141, bound=False)
-        self.api.cancel_responses = ["accepted"]
         with self.assertRaises(m.MonitorHealthError):
             self.tick()
         self.assertIsNone(self.state["pending"]["runId"])
-        self.assertEqual([(run["id"], False)], self.api.cancellations)
         run.update(status="completed", conclusion="cancelled")
         self.api.jobless = False
         with self.assertRaises(m.MonitorHealthError):
@@ -305,28 +301,61 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual("unchanged", self.tick())
         self.assertEqual(A, self.state["lastRequestedFingerprint"])
         self.assertIsNone(self.state["pending"])
-        self.assertEqual([(run["id"], False)], self.api.cancellations)
         self.assertEqual([], self.api.sent)
 
-    def test_possible_work_or_uncertain_cancellation_does_not_repeat(self):
-        run = self.stalled_fixture(9150)
+    def test_hosted_fallback_proves_public_reconciliation_without_clearing_intent(self):
+        self.stalled_fixture(9150)
         pending = copy.deepcopy(self.state["pending"])
         self.api.jobless = False
-        with self.assertRaises(m.MonitorHealthError):
-            self.tick()
-        self.assertEqual([], self.api.cancellations)
-        self.api.jobless = True
-        self.api.cancel_error = TimeoutError("fictional provider details")
-        with self.assertRaises(m.MonitorHealthError):
-            self.tick()
-        with self.assertRaises(m.MonitorHealthError):
-            self.tick()
-        self.assertEqual([(run["id"], False)], self.api.cancellations)
+        self.api.fallback_verified = True
+        emitted = []
+        with patch.object(sys, "stdout", new_callable=io.StringIO):
+            with self.assertRaises(m.MonitorHealthError):
+                self.operation(B, emitted)
+            self.assertEqual("hold-already-reported", self.operation(A, emitted))
+        self.assertEqual([100], self.api.checked_fallback)
+        self.assertEqual(100, self.recovery.data["fallbackRunId"])
+        self.assertEqual(A, self.recovery.data["observation"])
         self.assertEqual(pending, self.state["pending"])
         self.assertEqual([], self.api.sent)
 
+    def test_named_terminal_run_can_age_out_of_list_without_trapping_intent(self):
+        run = self.stalled_fixture(9154)
+        run.update(status="completed", conclusion="success", display_title=f'CoL GMKtec {"c" * 32}')
+        self.api.history.remove(run)
+        self.assertEqual("unchanged", self.tick(B))
+        self.assertEqual(B, self.state["lastRequestedFingerprint"])
+        self.assertIsNone(self.state["pending"])
+        self.assertEqual([run["id"]], self.api.direct_run_reads)
+        self.assertEqual([], self.api.sent)
+
+    def test_generic_terminal_run_requires_returned_id_and_qualified_hosted_job(self):
+        run = self.stalled_fixture(9157)
+        run.update(status="completed", conclusion="success")
+        before = copy.deepcopy(self.state)
+        with self.assertRaises(m.MonitorHealthError):
+            self.tick(B)
+        self.assertEqual(before, self.state)
+        self.api.fallback_verified = True
+        self.assertEqual("unchanged", self.tick(B))
+        self.assertEqual(B, self.state["lastRequestedFingerprint"])
+        self.assertEqual([run["id"], 100, run["id"]], self.api.checked_fallback)
+        self.assertEqual([], self.api.sent)
+
+    def test_separate_unrelated_stalled_runs_have_distinct_alerts(self):
+        self.api.record(status="queued", age=25)
+        emitted = []
+        with self.assertRaises(m.MonitorHealthError):
+            self.operation(B, emitted)
+        self.assertEqual("hold-already-reported", self.operation(A, emitted))
+        self.api.history[0]["id"] += 1
+        with self.assertRaises(m.MonitorHealthError):
+            self.operation(B, emitted)
+        self.assertEqual([23, 23], emitted)
+        self.assertEqual([], self.api.sent)
+
     def test_transient_proof_read_and_failed_alarm_can_recover(self):
-        run = self.stalled_fixture(9151)
+        self.stalled_fixture(9151)
         before = copy.deepcopy(self.state)
         lookup = self.api.run
         def fail_read(_):
@@ -347,11 +376,19 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual("d" * 64, self.recovery.data["observation"])
         self.assertEqual(before, self.state)
         self.assertEqual([], self.api.sent)
-        self.assertEqual([], self.api.cancellations)
         self.api.run = lookup
         with self.assertRaises(m.MonitorHealthError):
             self.operation(B, emitted)
-        self.assertEqual([(run["id"], False)], self.api.cancellations)
+
+    def test_retired_run_cannot_hide_an_active_job(self):
+        run = self.stalled_fixture(9153)
+        self.state["pending"] = None
+        run["status"] = "in_progress"
+        self.recovery.update(retired={str(run["id"]): dict(run)})
+        with self.assertRaises(m.MonitorHealthError) as reported:
+            self.tick(B)
+        self.assertEqual(23, reported.exception.code)
+        self.assertEqual([], self.api.sent)
 
     def test_unknown_dispatch_never_cancels_another_queued_run(self):
         self.stalled_fixture(9152)
@@ -363,7 +400,6 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(before, self.state)
         self.assertEqual(B, self.recovery.data["observation"])
         self.assertEqual([], self.api.direct_run_reads)
-        self.assertEqual([], self.api.cancellations)
         self.assertEqual([], self.api.sent)
 
     def test_github_read_failure_is_redacted_and_does_not_dispatch(self):
@@ -390,7 +426,10 @@ class SchedulerTests(unittest.TestCase):
                     patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
                 with self.assertRaises(SystemExit) as reported:
                     m.main()
+                with patch.object(sys, "stdout", new_callable=io.StringIO), self.assertRaises(SystemExit) as repeated:
+                    m.main()
             self.assertEqual(23, reported.exception.code)
+            self.assertEqual(25, repeated.exception.code)
             self.assertEqual("CoL scheduler requires attention (code 23)\n", stderr.getvalue())
             self.assertFalse(state_path.exists())
         self.assertEqual([], self.api.sent)
