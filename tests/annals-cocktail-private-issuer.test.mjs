@@ -78,7 +78,10 @@ function fixture({recovered=true,enabled=true,originalReceiptValid=true,revoked=
   }]}]
  ])};
  folder.getName=()=>itemId;
- folder.getFiles=()=>iterator([...folder.files.keys()].map(name=>({getName:()=>name})));
+ folder.searchFiles=query=>{
+  assert.equal(query,"trashed = false and title contains 'cocktail-photo-result-'");
+  return iterator([...folder.files.keys()].filter(name=>name.startsWith('cocktail-photo-result-')).map(name=>({getName:()=>name})));
+ };
  folder.createFile=(blob)=>{
   const name=blob.name,file={getName:()=>name,setName:(v)=>{file.name=v},
    getSharingAccess:()=> 'PRIVATE',getEditors:()=>[],getViewers:()=>[],
@@ -751,33 +754,57 @@ test('editorial verification reads the dispatch record only for a pending result
  assert.deepEqual(reads,[resultName,dispatchName]);
 });
 
-test('bounded editorial result readback resumes after the first file page',()=>{
- const f=fixture(),cursorStore={},target='a'.repeat(32),items=[];
+test('filtered photo recovery skips unrelated files and resumes legacy and filtered cursors',()=>{
+ const f=fixture(),cursorStore={},target='a'.repeat(32),items=[],prefix='cocktail-photo-result-';
  for(let i=0;i<44;i++)items.push({getName:()=> 'unrelated-'+i});
- items.push({getName:()=> 'cocktail-photo-result-'+target+'-private.json'});
+ items.push({getName:()=>prefix+target+'-private.json'});
+ const matching=Array.from({length:44},(_,i)=>({
+  getName:()=>prefix+i.toString(16).padStart(32,'0')+'-private.json'
+ })).concat(items.at(-1));
  const iterator=(values,start=0)=>{let i=start;return {
   hasNext:()=>i<values.length,next:()=>values[i++],getContinuationToken:()=>String(i)
  }};
- const folder={files:new Map(items.map(file=>[file.getName(),file])),
-  getId:()=> 'fictional-drive-folder',getName:()=>itemId,getFiles:()=>iterator(items)};
+ let candidates=[items.at(-1)], searches=0;
+ const folder={getId:()=> 'fictional-drive-folder',getName:()=>itemId,
+  getFiles:()=>assert.fail('Photo recovery may only enumerate matching files'),
+  searchFiles(query){
+   assert.equal(query,"trashed = false and title contains 'cocktail-photo-result-'");
+   searches++;
+   return iterator(candidates);
+  }};
  const root={getFolders:()=>iterator([folder])};
  f.context.annalsRoot_=()=>root;
  f.context.DriveApp.getFolderById=()=>folder;
  f.context.DriveApp.continueFolderIterator=token=>iterator([folder],Number(token));
- f.context.DriveApp.continueFileIterator=token=>iterator(items,Number(token));
+ f.context.DriveApp.continueFileIterator=token=>token==='legacy'?iterator(items,40):iterator(candidates,Number(token));
  f.context.annalsProps_=()=>({
   getProperty:key=>cursorStore[key]||'',
   setProperty:(key,value)=>{cursorStore[key]=value},
   deleteProperty:key=>{delete cursorStore[key]}
  });
- const found=[];
- f.context.annalsVerifyCocktailEditorialResult_=(candidate,id,token)=>{
-  found.push(token);return true;
+ const found=[], reads=[];
+ const pending={state:'publisher_dispatch_accepted_unverified'};
+ f.context.annalsRead_=(_folder,name)=>{reads.push(name);return pending;};
+ f.context.annalsVerifyCocktailEditorialResult_=(candidate,id,token,record)=>{
+  assert.strictEqual(candidate,folder);
+  assert.strictEqual(record,pending,'Reuse the result read for this locked scan');
+  if(token!==target)return false;
+  found.push([id,token]);return true;
  };
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(1),1);
+ assert.deepEqual(reads,[prefix+target+'-private.json']);
+ assert.equal(searches,1);
+ cursorStore.ANNALS_EDITORIAL_VERIFY_CURSOR=JSON.stringify({
+  folderToken:'1',fileToken:'legacy',folderId:folder.getId(),itemId
+ });
+ assert.equal(f.context.annalsVerifyCocktailEditorialResults_(1),1);
+ assert.equal(searches,1);
+ candidates=matching;
  assert.equal(f.context.annalsVerifyCocktailEditorialResults_(1),0);
  assert.equal(JSON.parse(cursorStore.ANNALS_EDITORIAL_VERIFY_CURSOR).fileToken,'40');
  assert.equal(f.context.annalsVerifyCocktailEditorialResults_(1),1);
- assert.deepEqual(found,[target]);
+ assert.deepEqual(found,[[itemId,target],[itemId,target],[itemId,target]]);
+ assert.equal(searches,2);
  assert.equal(cursorStore.ANNALS_EDITORIAL_VERIFY_CURSOR,undefined);
 });
 
@@ -811,10 +838,19 @@ test('held worker results and stale accepted dispatches send one generic private
  assert.equal(f.events.sends.length,3,'uncertain owner notice send is not retried');
 });
 
-test('photo readback is called on both idle and busy intake passes',()=>{
- const production=readFileSync(new URL('../scripts/annals/Production.gs',import.meta.url),'utf8');
- assert.equal((production.match(/annalsVerifyCocktailEditorialResults_\(2\)/g)||[]).length,2);
- assert.match(production,/livePhotoMarker\.state==='verified_live'[\s\S]*annalsQueueCocktailPhotoJobs_\(folder,livePhotoSaved\.entry\)/);
+test('scheduled queue skips a reserved source/style and still tries the unresolved second original',()=>{
+ const f=fixture();
+ vm.runInContext(readFileSync(new URL('../scripts/annals/Production.gs',import.meta.url),'utf8'),f.context);
+ const first='a'.repeat(64),second='b'.repeat(64);
+ const entry={category:'cocktail',photos:[{sha256:first},{sha256:second}]};
+ const saved={entry,receipt:{contentSha256:'signed'}};
+ const live={state:'verified_live',contentSha256:'signed'};
+ f.context.annalsRead_=()=>assert.fail('Use the witnessed approval and live receipt');
+ f.context.annalsFile_=(_folder,name)=>name==='cocktail-photo-job-'+first+'-cocktail-cinematic-photoreal-v1-private.json';
+ const calls=[];
+ f.context.annalsIssueCocktailPhotoJob_=(id,i)=>calls.push([id,i]);
+ f.context.annalsQueueCocktailPhotoJobs_({getName:()=>itemId},entry,saved,live);
+ assert.deepEqual(calls,[[itemId,1]]);
 });
 
 test('different photo jobs in one entry use independent private publication markers',()=>{
@@ -895,7 +931,7 @@ test('accepted dispatch remains unverified until hosted manifest, derivative and
   return read(folder,name);
  };
  assert.equal(f.context.annalsVerifyCocktailEditorialResults_(2),0);
- assert.equal(resultReads,2,'pending result still receives a fresh verification read');
+ assert.equal(resultReads,1,'pending results are validated once per locked scan');
  assert.equal(f.folder.files.get(resultName).state,'publisher_dispatch_accepted_unverified');
  f.events.publicEditorialManifest={schemaVersion:1,artDirection:'moody-atmospheric-v2',images:[photo]};
  f.events.publicEditorialAsset=photo.asset;f.events.publicEditorialBytes=f.events.uploadedBytes;

@@ -213,6 +213,10 @@ function annalsPhotoJobMessageBody_(job){
   return '[ANNALS PHOTO JOB JSON V1]\n'+Utilities.base64EncodeWebSafe(bytes);
 }
 
+function annalsCocktailPhotoJobStyle_(){return 'cocktail-cinematic-photoreal-v1';}
+function annalsCocktailPhotoJobFilename_(digest){
+  return 'cocktail-photo-job-'+digest+'-'+annalsCocktailPhotoJobStyle_()+'-private.json';
+}
 function annalsIssueCocktailPhotoJob_(itemId,photoIndex){
   if(annalsProps_().getProperty('ANNALS_PHOTO_WORKFLOW_ENABLED')!=='true')
     return {state:'held',reason:'native_photo_workflow_disabled'};
@@ -236,8 +240,7 @@ function annalsIssueCocktailPhotoJob_(itemId,photoIndex){
   var props=annalsProps_(),recipient=String(props.getProperty('ANNALS_PHOTO_WORKER_EMAIL')||'').trim().toLowerCase();
   if(!/^[^@\s<>]+@[^@\s]+\.[^@\s]+$/.test(recipient))
     return {state:'held',reason:'worker_address_unconfigured'};
-  var styleVersion='cocktail-cinematic-photoreal-v1',
-    filename='cocktail-photo-job-'+context.sourceSha256+'-'+styleVersion+'-private.json';
+  var styleVersion=annalsCocktailPhotoJobStyle_(),filename=annalsCocktailPhotoJobFilename_(context.sourceSha256);
   if(annalsFile_(context.folder,filename))return {state:'already_reserved'};
   var token=Utilities.getUuid().replace(/-/g,'').toLowerCase();
   var job=AnnalsCocktailEditorial.photoJob({
@@ -703,9 +706,10 @@ function annalsPublishCocktailEditorialResult_(itemId,token){
   }
   return accepted;
 }
-function annalsVerifyCocktailEditorialResult_(folder,itemId,token){
+function annalsVerifyCocktailEditorialResult_(folder,itemId,token,result){
   var resultName='cocktail-photo-result-'+token+'-private.json',
-    result=annalsRead_(folder,resultName),pending='editorial_dispatch_accepted_unverified',done='editorial_live_verified';
+    pending='editorial_dispatch_accepted_unverified',done='editorial_live_verified';
+  if(result===undefined)result=annalsRead_(folder,resultName);
   var legacyTerminal=result&&result.state===done&&result.receiptsSettled!==true;
   if(!result||result.state!=='publisher_dispatch_accepted_unverified'&&!legacyTerminal)return false;
   var dispatch=annalsRead_(folder,'editorial-photo-dispatch-'+token+'-private.json'),
@@ -800,8 +804,9 @@ function annalsVerifyCocktailEditorialResult_(folder,itemId,token){
     return true;
   }catch(ignored){return false;}
 }
-function annalsVerifyCocktailEditorialResults_(limit){
-  var root=annalsRoot_(),props=annalsProps_(),key='ANNALS_EDITORIAL_VERIFY_CURSOR',
+function annalsVerifyCocktailEditorialResults_(limit,root){
+  root=root||annalsRoot_();
+  var props=annalsProps_(),key='ANNALS_EDITORIAL_VERIFY_CURSOR',
     cursor=null,folders,activeFolder=null,activeItemId='',files=null;
   try{
     cursor=JSON.parse(props.getProperty(key)||'null');
@@ -831,7 +836,7 @@ function annalsVerifyCocktailEditorialResults_(limit){
       activeFolder=annalsPrivate_(folders.next());activeItemId=activeFolder.getName();
       checked++;
       if(!/^[a-f0-9]{64}$/.test(activeItemId)){activeFolder=null;continue;}
-      files=activeFolder.getFiles();
+      files=activeFolder.searchFiles("trashed = false and title contains 'cocktail-photo-result-'");
     }
     while(files.hasNext()&&scanned<40&&verified<target){
       var file=files.next(),match=/^cocktail-photo-result-([a-f0-9]{32})-private\.json$/.exec(file.getName());
@@ -846,7 +851,7 @@ function annalsVerifyCocktailEditorialResults_(limit){
           if(!live||!Number.isFinite(Date.parse(live.browserCardVerifiedAt)))
             annalsNotifyCocktailPhotoOwner_(activeFolder,activeItemId,match[1],'publisher_dispatch_unverified');
         }
-        if(annalsVerifyCocktailEditorialResult_(activeFolder,activeItemId,match[1]))verified++;
+        if(annalsVerifyCocktailEditorialResult_(activeFolder,activeItemId,match[1],pending))verified++;
       }
     }
     if(files.hasNext()){

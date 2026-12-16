@@ -637,7 +637,7 @@ test('a genuine intake exception still fails with private details omitted', () =
     message: 'Private intake stopped; review account configuration privately'
   });
   assert.equal(released, true);
-  assert.deepEqual(logs, []);
+  assert.deepEqual(logs, ['Annals intake phase: setup']);
 });
 
 test('production intake resumes a long thread and wraps without reading while disabled', () => {
