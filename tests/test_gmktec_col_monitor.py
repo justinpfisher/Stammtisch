@@ -1,8 +1,13 @@
 import copy
 import importlib.util
+import io
+import os
 import pathlib
+import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 MODULE = pathlib.Path(__file__).parents[1] / "scripts" / "gmktec-col-monitor.py"
 SPEC = importlib.util.spec_from_file_location("gmktec_monitor", MODULE)
@@ -129,13 +134,57 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual("in-progress", self.tick())
         self.assertFalse(self.api.sent)
 
+    def test_stale_hosted_run_is_visible_and_preserves_pending_intent(self):
+        for match in (False, True):
+            with self.subTest(match=match):
+                request = "1" * 32
+                self.state["pending"] = ({"request": request, "runId": 100, "fingerprint": A,
+                    "at": (NOW - timedelta(minutes=30)).isoformat()} if match else None)
+                self.api.record(request if match else None, status="queued", age=30)
+                before = copy.deepcopy(self.state)
+                with self.assertRaises(m.MonitorHealthError) as reported:
+                    self.tick()
+                self.assertEqual(23, reported.exception.code)
+                self.assertEqual(before, self.state)
+                self.assertEqual([], self.saved)
+        self.assertEqual([], self.api.sent)
+
+    def test_github_read_failure_is_redacted_and_does_not_dispatch(self):
+        def fail_read():
+            raise RuntimeError("fictional provider details")
+
+        self.api.runs = fail_read
+        with self.assertRaises(m.MonitorHealthError) as reported:
+            self.tick()
+        self.assertEqual(21, reported.exception.code)
+        self.assertEqual("GitHub read failed", str(reported.exception))
+        self.assertEqual([], self.api.sent)
+        self.assertEqual([], self.saved)
+
+    @unittest.skipUnless(os.name == "nt", "Windows task entry point")
+    def test_real_scheduler_entry_exit_carries_stale_run_code(self):
+        self.api.record(status="queued", age=30)
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = pathlib.Path(directory) / "monitor.json"
+            with patch.object(m, "GitHub", return_value=self.api), \
+                    patch.object(sys, "argv", ["gmktec-col-monitor.py", "--state", str(state_path)]), \
+                    patch.dict(os.environ, {"STAMMTISCH_COL_DISPATCH_TOKEN": "fixture-only"}), \
+                    patch.object(sys, "stderr", new_callable=io.StringIO) as stderr:
+                with self.assertRaises(SystemExit) as reported:
+                    m.main()
+            self.assertEqual(23, reported.exception.code)
+            self.assertEqual("CoL scheduler requires attention (code 23)\n", stderr.getvalue())
+            self.assertFalse(state_path.exists())
+        self.assertEqual([], self.api.sent)
+
     def test_uncertain_dispatch_never_replays_and_can_recover(self):
         self.api.fail = True
         with self.assertRaises(TimeoutError):
             self.tick()
         self.assertEqual("awaiting-receipt", self.tick())
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(m.MonitorHealthError) as reported:
             self.tick(now=NOW + timedelta(minutes=21))
+        self.assertEqual(22, reported.exception.code)
         self.assertEqual(1, len(self.api.sent))
         self.api.record(self.api.sent[0])
         self.assertEqual("unchanged", self.tick())
