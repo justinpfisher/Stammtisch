@@ -12,11 +12,13 @@ import sys
 import uuid
 import math
 import unicodedata
+from http.client import HTTPException
 from zoneinfo import ZoneInfo
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TITLE = "[Automation] Celebration push delivery checkpoint"
+REVIEW_TITLE = "Celebration web push: delivery requires review"
 MARKER = "<!-- stammtisch-col-push-ledger-v1 -->"
 BASE = "https://api.onesignal.com/notifications"
 LINK = "https://stammtischbrewery.com/celebration.html"
@@ -39,6 +41,15 @@ class OneSignalUnknownResponse(RuntimeError):
 
 class OneSignalPartialDelivery(RuntimeError):
     """The provider created a message but reported recipient errors."""
+
+
+class RejectProviderRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward a provider authorization header or request off origin.
+        raise OneSignalUnknownResponse()
+
+
+onesignal_open = build_opener(RejectProviderRedirects()).open
 
 
 def load(name, path):
@@ -222,17 +233,24 @@ class Ledger:
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository) or not token:
             raise ValueError("Invalid GitHub checkpoint authorization")
         self.url = "https://api.github.com/repos/" + repository
+        self.web_url = "https://github.com/" + repository
         self.token = token
 
-    def find(self):
+    def pages(self, path):
+        separator = "&" if "?" in path else "?"
         for page in range(1, 22):
-            values = api(self.url + f"/issues?state=open&per_page=100&page={page}", self.token)
-            for issue in values:
-                if issue.get("title") == TITLE and "pull_request" not in issue:
-                    return issue
+            values = api(self.url + f"{path}{separator}per_page=100&page={page}", self.token)
+            yield from values
             if len(values) < 100:
-                break
-        return None
+                return
+        raise RuntimeError("GitHub push checkpoint listing is incomplete")
+
+    def issues(self, title, status):
+        return (issue for issue in self.pages("/issues?state=" + status)
+                if issue.get("title") == title and "pull_request" not in issue)
+
+    def find(self):
+        return next(self.issues(TITLE, "open"), None)
 
     def create(self, state):
         return api(self.url + "/issues", self.token,
@@ -241,6 +259,34 @@ class Ledger:
     def update(self, issue, state):
         return api(self.url + "/issues/" + str(issue["number"]), self.token,
                    {"body": body(state)}, "PATCH")
+
+    def report_delivery(self, event_id, receipt):
+        # Reuse the existing failure issue. Read back the marker before
+        # retrying a notice whose GitHub acknowledgement was lost.
+        marker = "<!-- col-push-delivery:" + hashlib.sha256(event_id.encode()).hexdigest() + " -->"
+        run = receipt["create_run"]
+        if not run.isascii() or not run.isdecimal():
+            raise ValueError("Missing ordinary sender run identity")
+        message = (f"An ordinary CoL push needs owner review ({receipt['outcome']}). "
+                   f"Check the provider report using [the original workflow]({self.web_url}/actions/runs/{run}) "
+                   f"and the delivery checkpoint.\n\n{marker}")
+        open_issue = None
+        for issue in self.issues(REVIEW_TITLE, "all"):
+            number = issue["number"]
+            if marker in (issue.get("body") or "") or any(
+                    marker in (comment.get("body") or "")
+                    for comment in self.pages(f"/issues/{number}/comments")):
+                return number
+            if open_issue is None and issue.get("state") == "open":
+                open_issue = number
+        if open_issue is None:
+            written = api(self.url + "/issues", self.token, {"title": REVIEW_TITLE, "body": message}, "POST")
+            open_issue = written["number"]
+        else:
+            written = api(self.url + f"/issues/{open_issue}/comments", self.token, {"body": message}, "POST")
+        if marker not in written.get("body", ""):
+            raise RuntimeError("Push review issue acknowledgement was not verified")
+        return open_issue
 
 
 def configuration(cfg, mode):
@@ -278,7 +324,7 @@ def create_message(key, data):
     req = Request(BASE, method="POST", data=json.dumps(data).encode(), headers={
         "Authorization": "Key " + key, "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json", "User-Agent": "Stammtisch-CoL-Push/1.0"})
-    with urlopen(req, timeout=25) as response:
+    with onesignal_open(req, timeout=25) as response:
         try:
             result = json.loads(response.read(1000000))
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -311,6 +357,96 @@ def send(key, data):
     if outcome == "unknown":
         raise OneSignalUnknownResponse()
     return outcome
+
+
+def provider_read(key, path):
+    request = Request(BASE + path, headers={
+        "Authorization": "Key " + key, "Accept": "application/json",
+        "User-Agent": "Stammtisch-CoL-Push/1.0"})
+    with onesignal_open(request, timeout=25) as response:
+        raw = response.read(1_000_001)
+    try:
+        result = json.loads(raw) if len(raw) <= 1_000_000 else None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise OneSignalUnknownResponse() from None
+    if not isinstance(result, dict):
+        raise OneSignalUnknownResponse()
+    return result
+
+
+def message_digest(message_id):
+    return hashlib.sha256(message_id.lower().encode()).hexdigest()
+
+
+def recover_message_id(key, app_id, fingerprint):
+    # A matching UUID digest is positive evidence. Absence from bounded
+    # history is never permission to repeat a Create.
+    for offset in range(0, 200, 50):
+        result = provider_read(key, f"?app_id={app_id}&kind=1&limit=50&offset={offset}")
+        messages = result.get("notifications")
+        if not isinstance(messages, list) or len(messages) > 50:
+            break
+        for message in messages:
+            if not isinstance(message, dict):
+                raise OneSignalUnknownResponse()
+            message_id = message.get("id")
+            if (message.get("app_id") == app_id and valid_message_id(message_id)
+                    and message_digest(message_id) == fingerprint):
+                return message_id
+        if len(messages) < 50:
+            break
+    raise OneSignalUnknownResponse()
+
+
+def delivery_outcome(key, packet, message_id, creation):
+    receipt = provider_read(key, f"/{message_id}?app_id={packet['app_id']}")
+    if (receipt.get("id") != message_id or receipt.get("app_id") != packet["app_id"]
+            or receipt.get("headings") != packet["headings"]
+            or receipt.get("contents") != packet["contents"]
+            or packet["url"] not in (receipt.get("url"), receipt.get("web_url"))):
+        raise OneSignalUnknownResponse()
+    remaining, completed = receipt.get("remaining"), receipt.get("completed_at")
+    if remaining is None or completed is None or (type(remaining) is int and remaining > 0):
+        return None
+    counts = [receipt.get(field) for field in ("successful", "failed", "errored")]
+    if (remaining != 0 or type(remaining) is not int or type(completed) is not int or completed <= 0
+            or any(type(value) is not int or value < 0 for value in counts)):
+        raise OneSignalUnknownResponse()
+    successful, unsubscribed, errors = counts
+    canceled = receipt.get("canceled") is True
+    if successful == 0:
+        outcome = "no_recipients" if not any(counts) and not canceled else "no_handoff"
+    elif unsubscribed or errors or canceled or creation != "accepted":
+        outcome = "partial_handoff"
+    else:
+        outcome = "provider_handoff"
+    # Provider handoff is not a device receipt. Keep the counts and the
+    # original message identifier in the authenticated provider report.
+    return {"outcome": outcome, "provider_ref": message_digest(message_id),
+            "provider_completed_at": completed}
+
+
+def save_checkpoint(ledger, issue, state):
+    saved = ledger.update(issue, state)
+    if not isinstance(saved, dict) or parse(saved.get("body")) != state:
+        raise RuntimeError("Push checkpoint readback did not match")
+
+
+def report_delivery_reviews(ledger, issue, state):
+    for event_id, receipt in state["delivery_receipts"].items():
+        if receipt["outcome"] != "provider_handoff" and "review_issue" not in receipt:
+            try:
+                receipt["review_issue"] = ledger.report_delivery(event_id, receipt)
+                save_checkpoint(ledger, issue, state)
+            except (HTTPException, OSError, RuntimeError, ValueError, KeyError):
+                # Preserve the durable provider outcome and retry the owner
+                # notice separately. An issue outage must not stop other alerts.
+                receipt.pop("review_issue", None)
+    all_reported = all(receipt["outcome"] == "provider_handoff" or "review_issue" in receipt
+                       for receipt in state["delivery_receipts"].values())
+    if not all_reported:
+        print("CoL push review notice pending; retained for recovery.", file=sys.stderr)
+    return all_reported
 
 
 def historical(commit):
@@ -365,46 +501,87 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
             hashlib.sha256(event["idempotency_key"].lower().encode()).hexdigest() in HELD_PUSH_KEYS
             for event in pending["events"]):
         return "pending_held_for_review"
+    receipts = state.setdefault("delivery_receipts", {})
+    notices_reported = report_delivery_reviews(ledger, issue, state)
     if state["last_digest"] == current_hash and pending is None:
-        return "no_change"
-    if not verify.same_public_register(current, commit, attempts=2, pause=4):
-        raise RuntimeError("Public CoL register has not caught up to the commit")
-    if pending and pending["digest"] != current_hash:
-        raise RuntimeError("New publication superseded an unacknowledged push; review before retry")
+        return "no_change" if notices_reported else "review_notice_pending"
+    current_is_published = False
     if pending is None:
+        if not verify.same_public_register(current, commit, attempts=2, pause=4):
+            raise RuntimeError("Public CoL register has not caught up to the commit")
+        current_is_published = True
         previous = historical(state.get("last_commit"))
-        events = event_notifications(previous, current, set(state["seen_events"]), state["not_before"],
+        excluded = set(state["seen_events"]) | receipts.keys()
+        events = event_notifications(previous, current, excluded, state["not_before"],
                                      confirmations=confirmations)
         if not events:
-            # Keep undecided new events eligible when their allocations become
-            # confirmed. Do not advance the baseline past an unfinished event.
-            # Ordinary corrections of already-known deaths remain suppressed by
-            # the permanent seen set and the previous baseline.
+            # Keep undecided new events eligible when their allocations become confirmed.
             return "no_confirmed_new_events"
-        pending = {"digest": current_hash, "commit": commit,
+        pending = {"digest": current_hash, "commit": commit, "app_id": app_id,
                    "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                   "events": [{**event, "idempotency_key": str(uuid.uuid4()), "result": None}
-                              for event in events]}
+                   "events": [{**event, "idempotency_key": str(uuid.uuid4())} for event in events]}
         state["pending"] = pending
-        ledger.update(issue, state)  # stable UUID per event BEFORE any send
-    if not key_is_fresh(pending["created_at"]):
-        raise RuntimeError("Pending push older than safe idempotency retry window")
-    results = []
+        save_checkpoint(ledger, issue, state)  # stable UUID per event BEFORE any send
+    if pending.get("app_id") != app_id or not pending["events"]:
+        raise RuntimeError("Pending push lacks a verified app or event binding; review required")
+
+    waiting_for_receipt = False
     for event in pending["events"]:
-        if not event.get("result"):
-            result = send(api_key, payload(app_id, event["message"], event["idempotency_key"],
-                                           title=event["title"], url=event["url"]))
-            if result == "accepted_partial":
-                raise OneSignalPartialDelivery("Partial event delivery requires review")
-            event["result"] = result
-            ledger.update(issue, state)
-        results.append(event["result"])
-        state["seen_events"] = sorted(set(state["seen_events"]) | {event["event_id"]})
-    # Keep the original baseline: multiple outstanding deaths can be confirmed
-    # in separate imports without losing the event whose points are still pending.
-    state.update({"last_digest": current_hash, "pending": None, "last_result": results[-1]})
-    ledger.update(issue, state)
-    return results[-1]
+        event_id = event["event_id"]
+        if event_id in receipts:
+            continue
+        if event.get("result"):
+            raise RuntimeError("Legacy push result lacks a provider receipt; review required")
+        packet = payload(app_id, event["message"], event["idempotency_key"],
+                         title=event["title"], url=event["url"])
+        if event.get("provider_ref"):
+            message_id = recover_message_id(api_key, app_id, event["provider_ref"])
+        else:
+            if pending["digest"] != current_hash:
+                raise RuntimeError("New publication superseded an unacknowledged push; review before retry")
+            if not key_is_fresh(pending["created_at"]):
+                raise RuntimeError("Pending push older than safe idempotency retry window")
+            if not current_is_published:
+                if not verify.same_public_register(current, commit, attempts=2, pause=4):
+                    raise RuntimeError("Public CoL register has not caught up to the commit")
+                current_is_published = True
+            creation, message_id = create_message(api_key, packet)
+            create_run = os.getenv("GITHUB_RUN_ID", "")
+            if creation == "no_recipients":
+                receipts[event_id] = {"outcome": creation, "create_run": create_run}
+                save_checkpoint(ledger, issue, state)
+                continue
+            event.update(provider_ref=message_digest(message_id), create_outcome=creation, create_run=create_run)
+            save_checkpoint(ledger, issue, state)  # provider receipt before any GET
+
+        receipt = delivery_outcome(api_key, packet, message_id, event["create_outcome"])
+        if receipt is None:
+            # The message already has a durable provider reference. Let the
+            # other events in this exact published batch reach their own receipts.
+            waiting_for_receipt = True
+            continue
+        receipts[event_id] = {**receipt, "create_run": event["create_run"]}
+        if receipt["outcome"] in {"provider_handoff", "partial_handoff"}:
+            state["seen_events"] = sorted(set(state["seen_events"]) | {event_id})
+        save_checkpoint(ledger, issue, state)
+
+    if waiting_for_receipt:
+        if notices_reported:
+            report_delivery_reviews(ledger, issue, state)
+        reserved = dt.datetime.fromisoformat(pending["created_at"].replace("Z", "+00:00"))
+        if dt.datetime.now(dt.timezone.utc) - reserved >= dt.timedelta(seconds=packet["ttl"]):
+            raise RuntimeError("OneSignal push still lacks a terminal receipt after its delivery lifetime")
+        return "provider_receipt_pending"
+
+    # Preserve the original baseline commit. A later genuine edit can still
+    # resolve another event whose points had not been confirmed in this batch.
+    outcomes = {receipts[event["event_id"]]["outcome"] for event in pending["events"]}
+    result = "delivery_review_required" if outcomes != {"provider_handoff"} else "provider_handoff"
+    state.update(last_digest=pending["digest"], pending=None, last_result=result)
+    save_checkpoint(ledger, issue, state)
+    if notices_reported:
+        report_delivery_reviews(ledger, issue, state)
+    return result
 
 
 def main():
