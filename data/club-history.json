@@ -178,9 +178,29 @@
           "text": "Gifts are opened in turn; a member may open a wrapped gift or take one already opened. The permitted expenditure is precisely $0.00."
         }
       ]
+    },
+    {
+      "cadence": "Tuesdays",
+      "heading": "The Tuesday Joy Up",
+      "id": "observance-tuesday-joy-up",
+      "passages": [
+        {
+          "id": "opening",
+          "sources": [
+            {
+              "digest": "2911ccf02ad34ecae0b497b45598bc11e788812b5dda04007a8cf5852908363c",
+              "entryId": "annal-1f29e41e95430b07ae811abd",
+              "kind": "annal",
+              "label": "Supporting Annals entry",
+              "portrait": null
+            }
+          ],
+          "text": "On Tuesdays, members often share a Joy Up with the company: something that warmed the heart or simply made them happy."
+        }
+      ]
     }
   ],
-  "revision": 6,
+  "revision": 7,
   "schemaVersion": 3,
-  "updatedAt": "2026-12-10T14:48:27.828Z"
+  "updatedAt": "2026-12-16T03:13:21.457Z"
 }
