@@ -30,6 +30,15 @@ FIELDS = ("spreadsheetId,properties(title,locale,timeZone),namedRanges,"
           "merges,data(startRow,startColumn,rowData(values(userEnteredValue))))")
 HOUR = 3600
 RECEIPT_WAIT = 1200
+# GitHub's cancellation backend confirmed this exact December 7 run never
+# entered the queue. Its listing still shows a jobless, untouched placeholder.
+UNQUEUED_RUN = {
+    "id": 47899782403, "workflow_id": WORKFLOW, "head_branch": "main",
+    "event": "workflow_dispatch", "run_attempt": 1, "status": "queued",
+    "conclusion": None, "display_title": "Celebration sheet monitor",
+    "check_suite_id": 129498865496,
+    "created_at": "2026-12-07T19:15:16Z", "updated_at": "2026-12-07T19:15:16Z",
+}
 
 
 class MonitorHealthError(RuntimeError):
@@ -130,6 +139,13 @@ class GitHub:
             raise ValueError("Unexpected run history")
         return runs
 
+    def run(self, run_id):
+        return self.request(f"/actions/runs/{run_id}")
+
+    def run_has_no_jobs(self, run_id):
+        jobs = self.request(f"/actions/runs/{run_id}/jobs")
+        return jobs.get("total_count") == 0 and jobs.get("jobs") == []
+
     def dispatch(self, request_id):
         result = self.request(PATH + "/dispatches", payload={"ref": "main",
             "inputs": {"initialize": False, "gmktec_request_id": request_id}})
@@ -172,6 +188,34 @@ def save_state(path, state):
     os.replace(tmp, path)
 
 
+def reconcile_unqueued_run(api, runs, state, save):
+    run_id = UNQUEUED_RUN["id"]
+    pending = state["pending"]
+    owns_run = pending is not None and pending["runId"] == run_id
+    candidates = [run for run in runs if run["id"] == run_id]
+    if len(candidates) > 1:
+        raise MonitorHealthError(22, "Duplicate unqueued run receipt")
+    if not candidates and not owns_run:
+        return runs
+    try:
+        run = candidates[0] if candidates else api.run(run_id)
+        if any(key not in run or run[key] != value for key, value in UNQUEUED_RUN.items()):
+            return runs
+        if not api.run_has_no_jobs(run_id):
+            return runs
+    except Exception as exc:
+        raise MonitorHealthError(21, "Unqueued run read failed") from exc
+    if owns_run:
+        gap = instant(run["created_at"]) - instant(pending["at"])
+        if not 0 <= gap.total_seconds() <= 30:
+            raise MonitorHealthError(22, "Unqueued run does not match pending dispatch time")
+        # This run never represented a Sheet observation. Keep the previous
+        # fingerprint and let the normal next check decide whether work is due.
+        state["pending"] = None
+        save(state)
+    return [run for run in runs if run["id"] != run_id]
+
+
 def tick(api, source, state, save, now):
     try:
         if not api.enabled():
@@ -179,6 +223,7 @@ def tick(api, source, state, save, now):
         runs = api.runs()
     except Exception as exc:
         raise MonitorHealthError(21, "GitHub read failed") from exc
+    runs = reconcile_unqueued_run(api, runs, state, save)
     pending = state["pending"]
     if pending is not None:
         matches = [r for r in runs if r["event"] == "workflow_dispatch" and

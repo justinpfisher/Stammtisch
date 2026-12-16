@@ -4,6 +4,10 @@
 
 The existing GitHub monitor is the sole publisher, validator and encrypted baseline owner. The local probe is only a wake-up hint; an unchanged fingerprint cannot suppress a reconciliation due after an hour. Notes, formatting, effective formula values, structural changes outside the lightweight field mask, and source/publication drift are covered by the full reconciliation. No initialization, extra publisher, Sheet writes, new death notifications or local baseline migration. The normal explicit human dispatch still has its existing pause override; automated request IDs respect the pause at both ends. GitHub serialization remains authoritative if a fallback and a local request race.
 
+## December 2026 queued receipt recovery
+
+The December 7 request was durably bound to [GitHub run 47899782403](https://github.com/justinpfisher/Stammtisch/actions/runs/47899782403). GitHub kept listing it as queued with no jobs, but its force-cancel endpoint reported that it never entered the queue. The monitor reconciles only this exact unchanged run after a fresh zero-job check. It preserves the last real observation, then resumes normal changed-input and hourly reconciliation. A changed run, a failed jobs read, or a receipt with another ID remains subject to the ordinary hold. Retain the hosted run as evidence.
+
 ## Installation and qualification on the dedicated Windows GMKtec
 
 - Use a private Stammtisch-only task principal/directory (not another project's checkout, runner or identity). Pin the reviewed script checkout and use a dedicated Python environment with the existing google-auth 2.35.0 and requests 2.32.3 dependencies. Do not use a self-hosted GitHub runner. Task Scheduler: repeat every 10 minutes indefinitely, start when available after missed start, run when the task principal is logged off if supported, ignore new instances, bounded execution timeout greater than the two API timeouts; no immediate automatic retries of failed dispatches.
