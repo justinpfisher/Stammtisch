@@ -29,6 +29,15 @@ FIELDS = ("spreadsheetId,properties(title,locale,timeZone),namedRanges,"
           "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)),"
           "merges,data(startRow,startColumn,rowData(values(userEnteredValue))))")
 HOUR = 3600
+RECEIPT_WAIT = 1200
+
+
+class MonitorHealthError(RuntimeError):
+    """A stable exit code for the existing Windows Task Scheduler history."""
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
 NATIVE_DISPATCH_ALLOWANCE = 180  # Windows task ExecutionTimeLimit.
 HEX = re.compile(r"^[a-f0-9]{64}$")
 REQUEST = re.compile(r"^[a-f0-9]{32}$")
@@ -164,21 +173,26 @@ def save_state(path, state):
 
 
 def tick(api, source, state, save, now):
-    if not api.enabled():
-        return "paused"
-    runs = api.runs()
+    try:
+        if not api.enabled():
+            return "paused"
+        runs = api.runs()
+    except Exception as exc:
+        raise MonitorHealthError(21, "GitHub read failed") from exc
     pending = state["pending"]
     if pending is not None:
         matches = [r for r in runs if r["event"] == "workflow_dispatch" and
                    r["display_title"] == f'CoL GMKtec {pending["request"]}' and
                    (pending["runId"] is None or r["id"] == pending["runId"])]
         if len(matches) > 1:
-            raise RuntimeError("Duplicate request receipt")
+            raise MonitorHealthError(22, "Duplicate request receipt")
         if not matches:
-            if (now - instant(pending["at"])).total_seconds() >= 1200:
-                raise RuntimeError("Dispatch outcome unknown; reconcile exact request before retry")
+            if (now - instant(pending["at"])).total_seconds() >= RECEIPT_WAIT:
+                raise MonitorHealthError(22, "Dispatch outcome unknown; reconcile exact request before retry")
             return "awaiting-receipt"
         if matches[0]["status"] != "completed":
+            if (now - instant(matches[0]["created_at"])).total_seconds() >= RECEIPT_WAIT:
+                raise MonitorHealthError(23, "Matching hosted run remained active past the receipt window")
             return "in-progress"
         # A completed attempt (even a safe validation hold) consumes this
         # observation, NOT the publication baseline. Reconcile again hourly.
@@ -187,6 +201,9 @@ def tick(api, source, state, save, now):
             state["lastRequestedFingerprint"] = pending["fingerprint"]
         state["pending"] = None
         save(state)
+    if any(r["status"] != "completed" and
+           (now - instant(r["created_at"])).total_seconds() >= RECEIPT_WAIT for r in runs):
+        raise MonitorHealthError(23, "A hosted run remained active past the receipt window")
     if any(r["status"] != "completed" for r in runs):
         return "in-progress"
     latest = max(runs, key=lambda run: instant(run["created_at"]), default=None)
@@ -247,9 +264,14 @@ def main():
             print("CoL monitor already running")
             return
         api = GitHub(os.environ["STAMMTISCH_COL_DISPATCH_TOKEN"])
-        state = load_state(path)
-        result = tick(api, observe, state, lambda value: save_state(path, value),
-                      datetime.now(timezone.utc))
+        try:
+            state = load_state(path)
+            result = tick(api, observe, state, lambda value: save_state(path, value),
+                          datetime.now(timezone.utc))
+        except MonitorHealthError as exc:
+            # SystemExit also reaches Task Scheduler through the installed launcher.
+            print(f"CoL scheduler requires attention (code {exc.code})", file=sys.stderr)
+            raise SystemExit(exc.code) from None
         print(f"CoL scheduler: {result}")
         if result == "reconciliation-dispatched-probe-failed":
             raise SystemExit(1)
