@@ -52,6 +52,8 @@ For a material incident, use the existing owner scan and exception record. Trace
 
 If intake appears stalled, inspect the original owner's trigger and recent **Time Driven** runs of `runAnnalsProductionIntake`. A completed run can report `enabled:false`; a normal `enabled:true` summary can have zero items. A saved cadence setting, cursor or empty hourly photo queue does not establish that the five-minute inbox ran. When there was an eligible item, distinguish intake, signed dispatch and live readback. Do not use the historical cadence helper to test or repair the trigger.
 
+For a slow run, compare `phase_ms` alongside the existing work counters and duration. The private execution log also marks the start of setup, Sent photo controls, inbox, draft recovery, publication verification and photo verification. If Google stops a run and retains logs, the last start narrows the investigation to a phase. A missing marker gives no timing attribution. Even an empty inbox still needs to reconcile pending drafts, accepted dispatches, confirmations and photo results. The photo scan looks for result files and skips new attempt work for already-reserved originals.
+
 Hold only the affected action for absent individual rights, invalid private authentication, genuine source conflict, unknown billable result, or independently unverified death. Continue unrelated authorised publication. Log one actionable exception privately and, when safe, a metadata-only checkpoint in Issue #24. Dated private runbooks remain in Git history; do not resurrect retired acceptance gates.
 
 ### Opening Club History through the qualified publisher

@@ -63,6 +63,19 @@ function intakeFixture(threads, offset = 0) {
   return { ctx, props, calls, threads, seen };
 }
 
+test('idle tick measures every recovery phase and still runs it using the verified root', () => {
+  const f=intakeFixture([]),root={},calls=[];
+  f.ctx.annalsRoot_=()=>{calls.push('private-root');return root;};
+  f.ctx.annalsResumeConsentedDrafts_=(limit,folder)=>{assert.equal(limit,2);assert.equal(folder,root);calls.push('draft');return 0;};
+  f.ctx.annalsVerifyAutomaticPublications_=(limit,folder)=>{assert.equal(limit,3);assert.equal(folder,root);calls.push('publication');return 0;};
+  f.ctx.annalsVerifyCocktailEditorialResults_=(limit,folder)=>{assert.equal(limit,2);assert.equal(folder,root);calls.push('photo');return 0;};
+  const out=f.ctx.runAnnalsProductionIntake();
+  assert.equal(out.enabled,true);
+  assert.deepEqual(calls,['private-root','draft','publication','photo']);
+  assert.deepEqual(Object.keys(out.phase_ms),['setup','sent_photo','inbox','draft_recovery','publication_verification','photo_verification']);
+  assert.ok(Object.values(out.phase_ms).every(ms=>Number.isSafeInteger(ms)&&ms>=0));
+});
+
 test('new inbox arrivals are scanned in the next cycle without resetting the older-thread cursor', () => {
   const threads = Array.from({length: 9}, (_,i) => thread('t' + i, ['msg-' + i]));
   const f = intakeFixture(threads, 7);

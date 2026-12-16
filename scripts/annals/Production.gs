@@ -23,8 +23,10 @@ function annalsServiceOwner_() {
 }
 function annalsPrivate_(item) {
   var expected = annalsProps_().getProperty('ANNALS_OWNER_EMAIL');
-  if (!expected || item.getSharingAccess() !== DriveApp.Access.PRIVATE || item.getEditors().length || item.getViewers().length ||
-      !item.getOwner() || item.getOwner().getEmail().toLowerCase() !== expected.toLowerCase()) throw new Error('Owner-only storage required');
+  if (!expected || item.getSharingAccess() !== DriveApp.Access.PRIVATE || item.getEditors().length || item.getViewers().length)
+    throw new Error('Owner-only storage required');
+  var owner = item.getOwner();
+  if (!owner || owner.getEmail().toLowerCase() !== expected.toLowerCase()) throw new Error('Owner-only storage required');
   return item;
 }
 function annalsRoot_() { return annalsPrivate_(DriveApp.getFolderById(annalsProps_().getProperty('ANNALS_PRODUCTION_FOLDER_ID'))); }
@@ -703,6 +705,16 @@ function runAnnalsProductionIntake() {
   if (p.getProperty('ANNALS_PRODUCTION_INTAKE_ENABLED') !== 'true') return summary;
   try {
     return annalsLocked_(function () {
+      var phase = null, phaseStartedAt;
+      summary.phase_ms = {};
+      function startPhase(name) {
+        var now = Date.now();
+        if (phase) summary.phase_ms[phase] = now - phaseStartedAt;
+        phase = name;
+        phaseStartedAt = now;
+        console.log('Annals intake phase: ' + name);
+      }
+      startPhase('setup');
       if (Session.getEffectiveUser().getEmail().toLowerCase() !== (p.getProperty('ANNALS_OWNER_EMAIL') || '').toLowerCase()) throw new Error('Wrong account');
       if (p.getProperty('ANNALS_AI_ENABLED') !== 'true' || !p.getProperty('ANNALS_OPENAI_API_KEY') || !p.getProperty('ANNALS_BUDGET_LEDGER') ||
           !p.getProperty('ANNALS_GITHUB_TOKEN') || (p.getProperty('ANNALS_PUBLISH_SIGNING_KEY') || '').length < 32 ||
@@ -710,7 +722,7 @@ function runAnnalsProductionIntake() {
       var activation = Date.parse(p.getProperty('ANNALS_ACTIVATED_AT'));
       var allowed = AnnalsPilot.allowedSenders(p.getProperty('ANNALS_ALLOWED_SENDERS') || '');
       if (!Number.isFinite(activation) || activation > Date.now() || allowed.length !== 6) throw new Error('Intake configuration incomplete');
-      annalsRoot_();
+      var root = annalsRoot_();
       var cursor = JSON.parse(p.getProperty('ANNALS_INBOX_CURSOR') || '{"offset":0,"message":0,"threadId":null}');
       if (!Number.isSafeInteger(cursor.offset) || cursor.offset < 0 || !Number.isSafeInteger(cursor.message) || cursor.message < 0) throw new Error('Invalid cursor');
       // Promptly inspect the newest conversations as well as the preserved
@@ -767,6 +779,7 @@ function runAnnalsProductionIntake() {
           } catch (ignored) { summary.staging_errors++; }
         }
       }
+      startPhase('sent_photo');
       // Sent mailbox messages can only enter the photo-result verifier. They
       // never pass through member staging; exact per-message SENT is checked there.
       if(String(p.getProperty('ANNALS_PHOTO_WORKER_EMAIL')||'').trim()){
@@ -806,6 +819,7 @@ function runAnnalsProductionIntake() {
           else p.setProperty('ANNALS_SENT_PHOTO_CURSOR',JSON.stringify({offset:sentCursor.offset+sentThreads.length}));
         }catch(ignored){summary.staging_errors++;}
       }
+      startPhase('inbox');
       for (var recentIndex = 0; recentIndex < recent.length; recentIndex++) {
         var recentMessages = recent[recentIndex].getMessages();
         for (var recentMessage = Math.max(0, recentMessages.length - 3);
@@ -816,27 +830,25 @@ function runAnnalsProductionIntake() {
       var thread = cursor.threadId ? GmailApp.getThreadById(cursor.threadId) : GmailApp.getInboxThreads(cursor.offset, 1)[0];
       if (!thread) {
         p.deleteProperty('ANNALS_INBOX_CURSOR');
-        summary.enabled = true;
-        processRecentRule();
-        summary.drafted = annalsResumeConsentedDrafts_(2);
-        summary.verified = annalsVerifyAutomaticPublications_(3);
-        if(typeof annalsVerifyCocktailEditorialResults_==='function')summary.photo_live_verified=annalsVerifyCocktailEditorialResults_(2);
-        console.log(JSON.stringify(summary));
-        return summary;
+      } else {
+        cursor.threadId = thread.getId();
+        var messages = thread.getMessages(), end = Math.min(messages.length, cursor.message + 10);
+        for (var i = cursor.message; i < end; i++) {
+          processInboxMessage(messages[i]);
+          cursor.message = i + 1;
+          p.setProperty('ANNALS_INBOX_CURSOR', JSON.stringify(cursor));
+        }
+        if (end >= messages.length) p.setProperty('ANNALS_INBOX_CURSOR', JSON.stringify({ offset: cursor.offset + 1, message: 0, threadId: null }));
       }
       summary.enabled = true;
-      cursor.threadId = thread.getId();
-      var messages = thread.getMessages(), end = Math.min(messages.length, cursor.message + 10);
-      for (var i = cursor.message; i < end; i++) {
-        processInboxMessage(messages[i]);
-        cursor.message = i + 1;
-        p.setProperty('ANNALS_INBOX_CURSOR', JSON.stringify(cursor));
-      }
-      if (end >= messages.length) p.setProperty('ANNALS_INBOX_CURSOR', JSON.stringify({ offset: cursor.offset + 1, message: 0, threadId: null }));
+      startPhase('draft_recovery');
       processRecentRule();
-      summary.drafted = annalsResumeConsentedDrafts_(2);
-      summary.verified = annalsVerifyAutomaticPublications_(3);
-      if(typeof annalsVerifyCocktailEditorialResults_==='function')summary.photo_live_verified=annalsVerifyCocktailEditorialResults_(2);
+      summary.drafted = annalsResumeConsentedDrafts_(2, root);
+      startPhase('publication_verification');
+      summary.verified = annalsVerifyAutomaticPublications_(3, root);
+      startPhase('photo_verification');
+      if(typeof annalsVerifyCocktailEditorialResults_==='function')summary.photo_live_verified=annalsVerifyCocktailEditorialResults_(2, root);
+      summary.phase_ms[phase] = Date.now() - phaseStartedAt;
       console.log(JSON.stringify(summary)); return summary;
     }, function () {
       summary.busy = true;
@@ -898,11 +910,12 @@ function annalsReviewedDestinationRecovery_(folder,id,saved) {
   var proof=annalsPublicApproval_(saved.entry,saved.receipt,annalsProps_().getProperty('ANNALS_PUBLISH_SIGNING_KEY')||'');
   return proof && AnnalsProduction.serial(proof)===AnnalsProduction.serial(saved.publication) ? source : null;
 }
-function annalsResumeConsentedDrafts_(limit) {
+function annalsResumeConsentedDrafts_(limit, root) {
+  root = root || annalsRoot_();
   var p = annalsProps_(), cursor = p.getProperty('ANNALS_DRAFT_CURSOR');
-  var folders = cursor ? DriveApp.continueFolderIterator(cursor) : annalsRoot_().getFolders(), done = 0, checked = 0;
+  var folders = cursor ? DriveApp.continueFolderIterator(cursor) : root.getFolders(), done = 0, checked = 0;
   var priorityRule=null, historyContext;
-  try{var pendingRule=annalsRead_(annalsRoot_(),'col-release-pending-private.json');
+  try{var pendingRule=annalsRead_(root,'col-release-pending-private.json');
     if(pendingRule&&pendingRule.kind==='v3'&&['verified_live','verified_cancelled'].indexOf(pendingRule.state)<0&&/^[a-f0-9]{64}$/.test(pendingRule.sourceId)){
       priorityRule=pendingRule.sourceId;annalsReconcileRuleRelease_(priorityRule);
     }
@@ -1729,15 +1742,18 @@ function annalsApproveReview(nonce, id, expectedHash, consents, evidenceNote, un
     return { approved: true, dispatchAccepted: sent, published: false };
   }); });
 }
-function annalsQueueCocktailPhotoJobs_(folder,entry){
-  var saved=annalsRead_(folder,'approval-private.json'),
-    live=annalsRead_(folder,'auto-live-verification-private.json');
+function annalsQueueCocktailPhotoJobs_(folder,entry,saved,live){
   if(!entry||entry.category!=='cocktail'||!Array.isArray(entry.photos)||
      typeof annalsIssueCocktailPhotoJob_!=='function'||!saved||!saved.receipt||
      !live||live.state!=='verified_live'||live.contentSha256!==saved.receipt.contentSha256||
      AnnalsProduction.serial(saved.entry)!==AnnalsProduction.serial(entry))return;
   for(var i=0;i<entry.photos.length;i++){
-    try{annalsIssueCocktailPhotoJob_(folder.getName(),i);}catch(ignored){}
+    try{
+      var digest=entry.photos[i].sha256;
+      // An existing source/style reservation cannot result in another job.
+      if(/^[a-f0-9]{64}$/.test(digest)&&annalsFile_(folder,annalsCocktailPhotoJobFilename_(digest)))continue;
+      annalsIssueCocktailPhotoJob_(folder.getName(),i);
+    }catch(ignored){}
   }
 }
 function annalsPublicApproval_(entry, receipt, key) {
@@ -1994,7 +2010,8 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery, prepared) {
       AnnalsPilot.allowedSenders(p.getProperty('ANNALS_ALLOWED_SENDERS') || '').length !== 6) return false;
   var folder = annalsFolder_(id);
   if (annalsFile_(folder, 'quarantine-private.json')) return false;
-  var previousFile = annalsFile_(folder, 'approval-private.json'), previous = annalsRead_(folder, 'approval-private.json');
+  var previousFile = annalsFile_(folder, 'approval-private.json');
+  var previous = previousFile ? JSON.parse(previousFile.getBlob().getDataAsString('UTF-8')) : null;
   if (previousFile) {
     if (!previous || [AnnalsAuto.MODE,AnnalsAuto.QUOTE_MODE,AnnalsMediaPolicy.MODE,'standing-consent-photos-v2'].indexOf(previous.approvalMode) < 0) return false;
     if (previous.publicationState === 'dispatch_accepted') return true;
@@ -2479,10 +2496,10 @@ function annalsNotifyAnnalsVerificationDelay_(folder,id,saved,reason) {
   }catch(ignored){/* The notice reservation prevents duplication after uncertainty. */}
 }
 
-function annalsVerifyAutomaticPublications_(limit) {
+function annalsVerifyAutomaticPublications_(limit, root) {
   if (annalsProps_().getProperty('ANNALS_AUTO_PUBLICATION_ENABLED') !== 'true') return 0;
   var p = annalsProps_(), token = p.getProperty('ANNALS_VERIFY_CURSOR');
-  var folders = token ? DriveApp.continueFolderIterator(token) : annalsRoot_().getFolders();
+  var folders = token ? DriveApp.continueFolderIterator(token) : (root || annalsRoot_()).getFolders();
   var checked = 0, verified = 0, historyState={dispatched:false,archive:null,history:null};
   if(typeof annalsHistoryTickReconcile_==='function'){
     try{annalsHistoryTickReconcile_(historyState);}
@@ -2513,7 +2530,7 @@ function annalsVerifyAutomaticPublications_(limit) {
          livePhotoSaved.entry.category==='cocktail'&&livePhotoSaved.entry.photos&&
          livePhotoSaved.receipt.consents&&livePhotoSaved.receipt.consents.photoPublication===true&&
          typeof annalsQueueCocktailPhotoJobs_==='function'){
-        try{annalsQueueCocktailPhotoJobs_(folder,livePhotoSaved.entry);}catch(ignored){}
+        try{annalsQueueCocktailPhotoJobs_(folder,livePhotoSaved.entry,livePhotoSaved,livePhotoMarker);}catch(ignored){}
       }
       continue;
     }
@@ -2541,7 +2558,7 @@ function annalsVerifyAutomaticPublications_(limit) {
       reason=null;
       verified++;
       annalsFinishPublicationConfirmation_(folder,id,receiptName,live,false);
-      if(entry.category==='cocktail'&&entry.photos)annalsQueueCocktailPhotoJobs_(folder,entry);
+      if(entry.category==='cocktail'&&entry.photos)annalsQueueCocktailPhotoJobs_(folder,entry,saved,live);
     } catch (ignored) { /* The next scan can resume observation or private storage. */ }
     finally {
       if(reason)annalsNotifyAnnalsVerificationDelay_(folder,id,saved,reason);
