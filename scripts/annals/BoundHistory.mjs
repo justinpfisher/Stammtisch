@@ -48,7 +48,10 @@ function validatePassages(passages, destinations) {
 export function validateBoundHistory(value) {
   const destinations = value?.schemaVersion === 3;
   const fields = ['schemaVersion','revision','chapters','updatedAt'];
-  if (destinations) fields.push('observances','christischAnnalsRetired');
+  if (destinations) {
+    fields.push('observances','christischAnnalsRetired');
+    if (Object.hasOwn(value,'annalsRelocations')) fields.push('annalsRelocations');
+  }
   if (!exact(value, fields) || ![2,3].includes(value.schemaVersion) ||
       !Number.isSafeInteger(value.revision) || value.revision < 1 || !Array.isArray(value.chapters) ||
       value.chapters.length > CHAPTER_IDS.length || typeof value.updatedAt !== 'string' ||
@@ -76,6 +79,15 @@ export function validateBoundHistory(value) {
       if (o.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.portrait!==null)))
         throw Error('Club Observances do not carry contributor portraits');
     }
+  }
+  if (Object.hasOwn(value,'annalsRelocations')) {
+    const records = value.annalsRelocations;
+    if (!Array.isArray(records) || !records.length || records.length > 40 ||
+        records.some(r=>!exact(r,['entryId','digest','target']) ||
+          typeof r.entryId!=='string' || !annalId.test(r.entryId) ||
+          typeof r.digest!=='string' || !sha.test(r.digest) || typeof r.target!=='string' || !slug.test(r.target)) ||
+        new Set(records.map(r=>r.entryId)).size!==records.length)
+      throw Error('Invalid Annals relocation');
   }
   return value;
 }

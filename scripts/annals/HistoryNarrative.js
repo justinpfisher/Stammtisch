@@ -56,10 +56,12 @@ function automaticSentence(span,isSensitive){
     would:'would',had:'had',were:'was',meet:'meets',gather:'gathers',assemble:'assembles',
     exchange:'exchanges',celebrate:'celebrates',hold:'holds',serve:'serves',share:'shares',
     use:'uses',have:'has'};
-  const sentence=/^We ([a-z]+) (.{12,360}\.)$/.exec(span);
-  if(!sentence||!Object.hasOwn(verbs,sentence[1])||
-    /[.!?][ \t]+|[;:"“”]|\b(?:first|last|only|never|always)\b/i.test(sentence[2]))return null;
-  const answer='In one account, the company '+verbs[sentence[1]]+' '+sentence[2];
+  const sentence=/^(We|Members) (?:(often|usually|regularly) )?([a-z]+) (.{12,360}\.)$/.exec(span);
+  if(!sentence||!Object.hasOwn(verbs,sentence[3])||
+    /[.!?][ \t]+|[;:"“”]|\b(?:first|last|only|never|always)\b/i.test(sentence[4]))return null;
+  const subject=sentence[1]==='Members'?'members ':'the company ';
+  const verb=sentence[1]==='Members'?sentence[3]:verbs[sentence[3]];
+  const answer='In one account, '+subject+(sentence[2]?sentence[2]+' ':'')+verb+' '+sentence[4];
   try{
     return !isSensitive(answer)?copy(answer,450,MEMBER_ALIASES.map(words),[]):null;
   }catch{return null;}

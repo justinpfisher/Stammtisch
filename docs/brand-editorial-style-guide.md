@@ -338,7 +338,7 @@ Explain what the Club customarily does and how the custom works. Use a short com
 
 Put Club Observances first on the shared History page. Continue with Club History as a single narrative, then retain the approved member roster. In History, mention a custom only in proportion to what it explains about the Club's development. Do not repeat its mechanics or invent an origin date. The same authenticated contribution may support both treatments, either one, or neither.
 
-The public Annals is a curated register of individual contributions. Intake and source retention do not require an Annals card. Write each eligible public treatment for its destination and respect the applicable rights, corrections and withdrawals there. Do not disguise private provenance as public attribution or reproduce a source merely because it exists.
+The public Annals is a curated register of individual contributions. Keep a discrete occasion or personal recollection there. Use Club History for supported changes over time and Club Observances for ongoing practices, formal or informal. Describe how often the practice happens as the evidence allows. Keep optional participation optional and leave unknown origins unstated. Intake and source retention do not require an Annals card. Write each eligible public treatment for its destination and respect the applicable rights, corrections and withdrawals there. Do not disguise private provenance as public attribution or reproduce a source merely because it exists.
 
 ### Club History
 

@@ -154,6 +154,16 @@ var AnnalsHistory = (function () {
       }
     };
   }
+  var JOY_UP = Object.freeze({
+    entryId:'annal-1f29e41e95430b07ae811abd',
+    digest:'2911ccf02ad34ecae0b497b45598bc11e788812b5dda04007a8cf5852908363c',
+    target:'observance-tuesday-joy-up'
+  });
+  function joyUpObservance(){
+    return {id:JOY_UP.target,heading:'The Tuesday Joy Up',cadence:'Tuesdays',
+      passages:[{id:'opening',text:'On Tuesdays, members often share a Joy Up with the company: something that warmed the heart or simply made them happy.',
+        sources:[{kind:'annal',entryId:JOY_UP.entryId,digest:JOY_UP.digest,label:'Supporting Annals entry',portrait:null}]}]};
+  }
   function openingObservances(current, hash) {
     if (current?.schemaVersion !== 2 || current.revision !== 3 || hash(current) !== OBSERVANCES_BASE)
       throw new Error('The approved opening requires exact signed History revision 3');
@@ -179,6 +189,6 @@ var AnnalsHistory = (function () {
   }
   return Object.freeze({empty:empty,claim:claim,propose:propose,apply:apply,withdraw:withdraw,resolve:resolve,chapters:chapters,
     openingObservances:openingObservances,christischTreatments:christischTreatments,
-    christischArchive:CHRISTISCH_ARCHIVE});
+    christischArchive:CHRISTISCH_ARCHIVE,joyUp:JOY_UP,joyUpObservance:joyUpObservance});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistory;

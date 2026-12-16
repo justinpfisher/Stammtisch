@@ -95,7 +95,7 @@ body{font:17px/1.5 system-ui;background:#f7f3e8;color:#193d32;margin:0 auto;padd
 <button id="publishHistoryEditorial" disabled>Publish the editorial refresh</button>
 </fieldset>
 <fieldset><legend>Club Observances release</legend>
-<label>Stage<select id="clubObservancesStage"><option value="opening">Publish Club Observances and the History addition</option><option value="retire">Retire the two replaced Annals cards</option></select></label>
+<label>Stage<select id="clubObservancesStage"><option value="opening">Publish Club Observances and the History addition</option><option value="retire">Retire the two replaced Annals cards</option><option value="joy-up">Publish The Tuesday Joy Up</option><option value="retire-joy-up">Retire its replaced Annals card</option></select></label>
 <button id="previewClubObservances">Check the exact stage and current rights</button>
 <pre id="clubObservancesPreview"></pre>
 <label><input id="confirmClubObservances" type="checkbox">Publish this exact signed stage.</label>
@@ -456,19 +456,19 @@ el('clubObservancesStage').onchange=clearClubObservances;
 el('previewClubObservances').onclick=()=>act(async()=>{
   clearClubObservances();
   const selected=val('clubObservancesStage');
-  const retire=selected==='retire';
-  const preview=await call('annalsPreviewClubObservances',nonce,retire);
+  const selection=selected==='opening'?false:selected==='retire'?true:selected;
+  const preview=await call('annalsPreviewClubObservances',nonce,selection);
   if(val('clubObservancesStage')!==selected)return;
-  clubObservances={retire,digest:preview.previewDigest};
+  clubObservances={selection,digest:preview.previewDigest};
   el('clubObservancesPreview').textContent=JSON.stringify(preview.stage,null,2);
   el('publishClubObservances').disabled=false;
-  say('Checked the approved public copy, current signed predecessors and both retained sources.');
+  say('Checked the approved public copy, current signed predecessor and its retained sources.');
 });
 el('publishClubObservances').onclick=()=>act(async()=>{
   if(!clubObservances||!el('confirmClubObservances').checked)throw new Error('Check the exact stage first.');
   const stage=clubObservances;
   clearClubObservances();
-  const result=await call('annalsPublishClubObservances',nonce,stage.retire,stage.digest,true);
+  const result=await call('annalsPublishClubObservances',nonce,stage.selection,stage.digest,true);
   say(result.dispatchAccepted?'Signed stage accepted for publication. Verify the live result before continuing.':'Resolve the saved dispatch status before any further action.');
 });
 let boundEdition=null,boundReview=null,boundTargets=[];

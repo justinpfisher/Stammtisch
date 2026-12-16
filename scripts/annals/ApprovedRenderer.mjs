@@ -383,11 +383,20 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
     throw new Error('Duplicate approval receipt');
   }
   const combined = history.schemaVersion === 3;
-  const retired = combined && history.christischAnnalsRetired ? Object.keys(History.christischArchive) : [];
-  const visible = accepted.filter(item=>!retired.includes(item.id));
-  const relocated = retired.length ? '<div class="annal-relocations">'+retired.map(id=>
-    '<p id="'+id+'">'+(history.observances.some(o=>o.id==='christisch')
-      ? '<a href="history.html#christisch">Christisch in Club Observances</a>'
+  const legacy = combined && history.christischAnnalsRetired
+    ? Object.keys(History.christischArchive).map(entryId=>({entryId,target:'christisch',label:'Christisch in Club Observances'}))
+    : [];
+  const relocatedEntries = (history.annalsRelocations||[]).filter(r=>ids.has(r.entryId)).map(r=>{
+    const target=history.observances.find(o=>o.id===r.target);
+    const supported=target?.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.entryId===r.entryId&&s.digest===r.digest));
+    return {entryId:r.entryId,target:supported?r.target:null,label:'View in Club Observances'};
+  });
+  const retired=legacy.concat(relocatedEntries);
+  const hidden=new Set(retired.map(r=>r.entryId));
+  const visible=accepted.filter(item=>!hidden.has(item.id));
+  const relocated=retired.length ? '<div class="annal-relocations">'+retired.map(r=>
+    '<p id="'+r.entryId+'">'+(history.observances.some(o=>o.id===r.target)
+      ? '<a href="history.html#'+r.target+'">'+r.label+'</a>'
       : 'This entry is no longer displayed here.')+'</p>').join('')+'</div>' : '';
   // Newest first by verified submission or public receipt, falling back to source dates.
   const orderTime = item => {
