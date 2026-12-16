@@ -108,7 +108,7 @@ class CoLPushTests(unittest.TestCase):
 
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
              mock.patch.object(sender, "historical", return_value=old), \
-             mock.patch.object(sender, "urlopen", side_effect=reply) as provider:
+             mock.patch.object(sender, "onesignal_open", side_effect=reply) as provider:
             self.assertEqual(sender.live(new, COMMIT, APP, "test", ledger), "provider_handoff")
 
         self.assertEqual([item.args[0].get_method() for item in provider.call_args_list], ["POST", "GET"])
@@ -347,7 +347,7 @@ class CoLPushTests(unittest.TestCase):
         ]
         for response, expected in cases:
             with self.subTest(response=response), mock.patch.object(
-                    sender, "urlopen", return_value=io.BytesIO(
+                    sender, "onesignal_open", return_value=io.BytesIO(
                         json.dumps(response).encode("utf-8"))):
                 self.assertEqual(sender.send(key, packet), expected)
         for response in [
@@ -370,11 +370,11 @@ class CoLPushTests(unittest.TestCase):
             [],
         ]:
             with self.subTest(response=response), mock.patch.object(
-                    sender, "urlopen", return_value=io.BytesIO(
+                    sender, "onesignal_open", return_value=io.BytesIO(
                         json.dumps(response).encode("utf-8"))):
                 with self.assertRaisesRegex(sender.OneSignalUnknownResponse, "Unexpected OneSignal response"):
                     sender.send(key, packet)
-        with mock.patch.object(sender, "urlopen", return_value=io.BytesIO(b"fixture non-JSON provider data")):
+        with mock.patch.object(sender, "onesignal_open", return_value=io.BytesIO(b"fixture non-JSON provider data")):
             with self.assertRaises(sender.OneSignalUnknownResponse) as error:
                 sender.send(key, packet)
             self.assertNotIn("fixture", str(error.exception))
@@ -433,7 +433,7 @@ class CoLPushTests(unittest.TestCase):
         state = self.pending_pair()
         ledger = FakeLedger(state)
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
-             mock.patch.object(sender, "urlopen", return_value=io.BytesIO(b'{"id":"malformed"}')) as network:
+             mock.patch.object(sender, "onesignal_open", return_value=io.BytesIO(b'{"id":"malformed"}')) as network:
             with self.assertRaises(sender.OneSignalUnknownResponse):
                 sender.live(DATA, COMMIT, APP, "fixture", ledger)
         network.assert_called_once()
@@ -452,7 +452,7 @@ class CoLPushTests(unittest.TestCase):
                 return io.BytesIO(json.dumps({"id": NOTICE}).encode())
             return self.provider_view(self.packet)
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
-             mock.patch.object(sender, "urlopen", side_effect=reply) as network:
+             mock.patch.object(sender, "onesignal_open", side_effect=reply) as network:
             self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "delivery_review_required")
             self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "no_change")
             self.assertEqual([item.args[0].get_method() for item in network.call_args_list],
@@ -475,7 +475,7 @@ class CoLPushTests(unittest.TestCase):
 
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
              mock.patch.object(sender, "historical", return_value=old), \
-             mock.patch.object(sender, "urlopen", side_effect=create) as network:
+             mock.patch.object(sender, "onesignal_open", side_effect=create) as network:
             with self.assertRaises(TimeoutError):
                 sender.live(new, COMMIT, APP, "fixture", ledger)
         self.assertEqual([item.args[0].get_method() for item in network.call_args_list], ["POST", "GET"])
@@ -488,7 +488,7 @@ class CoLPushTests(unittest.TestCase):
         changed["members"][0]["score"] += 1
         create_types = {"notifications": [{"id": NOTICE, "app_id": APP}]}
         with mock.patch.object(sender.verify, "same_public_register", side_effect=AssertionError("unexpected publish gate")), \
-             mock.patch.object(sender, "urlopen", side_effect=[
+             mock.patch.object(sender, "onesignal_open", side_effect=[
                  io.BytesIO(json.dumps(create_types).encode()),
                  self.provider_view(self.packet, successful=2, failed=1)]) as network:
             self.assertEqual(sender.live(changed, COMMIT, APP, "fixture", reopened), "delivery_review_required")
@@ -506,14 +506,14 @@ class CoLPushTests(unittest.TestCase):
         event.update(provider_ref=sender.message_digest(NOTICE), create_outcome="accepted", create_run="123")
         for collection in ([], [{"id": NOTICE, "app_id": "somewhere-else"}]):
             with self.subTest(collection=collection), mock.patch.object(
-                    sender, "urlopen", return_value=io.BytesIO(json.dumps({"notifications": collection}).encode())) as network:
+                    sender, "onesignal_open", return_value=io.BytesIO(json.dumps({"notifications": collection}).encode())) as network:
                 ledger = FakeLedger(state)
                 with self.assertRaises(sender.OneSignalUnknownResponse):
                     sender.live(DATA, COMMIT, APP, "fixture", ledger)
                 self.assertEqual(network.call_args.args[0].get_method(), "GET")
                 self.assertEqual(ledger.updates, [])
         packet = sender.payload(APP, event["message"], event["idempotency_key"], title=event["title"])
-        with mock.patch.object(sender, "urlopen", return_value=self.provider_view(packet, url="https://example.net/other")):
+        with mock.patch.object(sender, "onesignal_open", return_value=self.provider_view(packet, url="https://example.net/other")):
             with self.assertRaises(sender.OneSignalUnknownResponse):
                 sender.delivery_outcome("fixture", packet, NOTICE, "accepted")
 
@@ -543,7 +543,7 @@ class CoLPushTests(unittest.TestCase):
                  mock.patch.object(sender.subprocess, "check_output", return_value=COMMIT), \
                  mock.patch.object(sender.verify, "same_public_register", return_value=True), \
                  mock.patch.object(sender, "historical", return_value=old), \
-                 mock.patch.object(sender, "urlopen", side_effect=reply) as network:
+                 mock.patch.object(sender, "onesignal_open", side_effect=reply) as network:
                 self.assertEqual(sender.main(), 0)
                 self.assertEqual(sender.main(), 0)
                 self.assertEqual(log.getvalue().splitlines(),
@@ -563,7 +563,7 @@ class CoLPushTests(unittest.TestCase):
             return self.provider_view(self.packet, remaining=3, completed_at=None)
         with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
               mock.patch.object(sender, "historical", return_value=old),
-              mock.patch.object(sender, "urlopen", side_effect=reply)):
+              mock.patch.object(sender, "onesignal_open", side_effect=reply)):
             self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "provider_receipt_pending")
         state = sender.parse(ledger.record["body"])
         self.assertEqual(state["delivery_receipts"], {})
@@ -589,6 +589,30 @@ class CoLPushTests(unittest.TestCase):
                 ledger.report_delivery(event, receipt)
             self.assertEqual(ledger.report_delivery(event, receipt), 45)
         self.assertEqual(len(mutations), 1)
+
+    def test_review_issue_outage_does_not_block_unrelated_eligible_alert(self):
+        old, new = self.event_data()
+        state = self.state(old)
+        state["delivery_receipts"] = {"unrelated:1981-01-01": {"outcome": "no_recipients", "create_run": "456"}}
+        ledger = FakeLedger(state)
+        with (mock.patch.object(ledger, "report_delivery", side_effect=TimeoutError("fictional issue unavailable")),
+              mock.patch.object(sender.sys, "stderr", io.StringIO()),
+              mock.patch.object(sender.verify, "same_public_register", return_value=True),
+              mock.patch.object(sender, "historical", return_value=old),
+              mock.patch.object(sender, "create_message", return_value=("accepted", NOTICE)) as create,
+              mock.patch.object(sender, "delivery_outcome", return_value=HANDOFF)):
+            self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "provider_handoff")
+            self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "review_notice_pending")
+        create.assert_called_once()
+        receipts = sender.parse(ledger.record["body"])["delivery_receipts"]
+        self.assertNotIn("review_issue", receipts["unrelated:1981-01-01"])
+
+    def test_provider_opener_refuses_off_origin_redirects(self):
+        handler, = [item for item in sender.onesignal_open.__self__.handlers
+                    if isinstance(item, sender.HTTPRedirectHandler)]
+        request = sender.Request(sender.BASE, headers={"Authorization": "Key fictional-only"})
+        with self.assertRaises(sender.OneSignalUnknownResponse):
+            handler.redirect_request(request, None, 302, "Found", {}, "https://example.invalid/redirect")
 
     def test_completed_reissue_archive_never_replays_and_later_event_stays_eligible(self):
         state = self.pending_pair()
@@ -648,7 +672,7 @@ class CoLPushTests(unittest.TestCase):
         import sys
         with mock.patch.object(sys, "argv", ["col-push-delivery.py", "--action", "reissue-held-378"]), \
              mock.patch.object(sys, "stderr", io.StringIO()), mock.patch.object(sender, "Ledger") as ledger, \
-             mock.patch.object(sender, "urlopen") as network:
+             mock.patch.object(sender, "onesignal_open") as network:
             with self.assertRaisesRegex(SystemExit, "2"):
                 sender.main()
             ledger.assert_not_called()

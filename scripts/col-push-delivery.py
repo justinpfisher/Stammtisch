@@ -13,7 +13,7 @@ import uuid
 import math
 import unicodedata
 from zoneinfo import ZoneInfo
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TITLE = "[Automation] Celebration push delivery checkpoint"
@@ -40,6 +40,15 @@ class OneSignalUnknownResponse(RuntimeError):
 
 class OneSignalPartialDelivery(RuntimeError):
     """The provider created a message but reported recipient errors."""
+
+
+class RejectProviderRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward a provider authorization header or request off origin.
+        raise OneSignalUnknownResponse()
+
+
+onesignal_open = build_opener(RejectProviderRedirects()).open
 
 
 def load(name, path):
@@ -314,7 +323,7 @@ def create_message(key, data):
     req = Request(BASE, method="POST", data=json.dumps(data).encode(), headers={
         "Authorization": "Key " + key, "Content-Type": "application/json; charset=utf-8",
         "Accept": "application/json", "User-Agent": "Stammtisch-CoL-Push/1.0"})
-    with urlopen(req, timeout=25) as response:
+    with onesignal_open(req, timeout=25) as response:
         try:
             result = json.loads(response.read(1000000))
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -353,7 +362,7 @@ def provider_read(key, path):
     request = Request(BASE + path, headers={
         "Authorization": "Key " + key, "Accept": "application/json",
         "User-Agent": "Stammtisch-CoL-Push/1.0"})
-    with urlopen(request, timeout=25) as response:
+    with onesignal_open(request, timeout=25) as response:
         raw = response.read(1_000_001)
     try:
         result = json.loads(raw) if len(raw) <= 1_000_000 else None
@@ -425,8 +434,18 @@ def save_checkpoint(ledger, issue, state):
 def report_delivery_reviews(ledger, issue, state):
     for event_id, receipt in state["delivery_receipts"].items():
         if receipt["outcome"] != "provider_handoff" and "review_issue" not in receipt:
-            receipt["review_issue"] = ledger.report_delivery(event_id, receipt)
-            save_checkpoint(ledger, issue, state)
+            try:
+                receipt["review_issue"] = ledger.report_delivery(event_id, receipt)
+                save_checkpoint(ledger, issue, state)
+            except (OSError, RuntimeError, ValueError, KeyError):
+                # Preserve the durable provider outcome and retry the owner
+                # notice separately. An issue outage must not stop other alerts.
+                receipt.pop("review_issue", None)
+    all_reported = all(receipt["outcome"] == "provider_handoff" or "review_issue" in receipt
+                       for receipt in state["delivery_receipts"].values())
+    if not all_reported:
+        print("CoL push review notice pending; retained for recovery.", file=sys.stderr)
+    return all_reported
 
 
 def historical(commit):
@@ -482,9 +501,9 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
             for event in pending["events"]):
         return "pending_held_for_review"
     receipts = state.setdefault("delivery_receipts", {})
-    report_delivery_reviews(ledger, issue, state)
+    notices_reported = report_delivery_reviews(ledger, issue, state)
     if state["last_digest"] == current_hash and pending is None:
-        return "no_change"
+        return "no_change" if notices_reported else "review_notice_pending"
     current_is_published = False
     if pending is None:
         if not verify.same_public_register(current, commit, attempts=2, pause=4):
@@ -550,7 +569,8 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
     result = "delivery_review_required" if outcomes != {"provider_handoff"} else "provider_handoff"
     state.update(last_digest=pending["digest"], pending=None, last_result=result)
     save_checkpoint(ledger, issue, state)
-    report_delivery_reviews(ledger, issue, state)
+    if notices_reported:
+        report_delivery_reviews(ledger, issue, state)
     return result
 
 
