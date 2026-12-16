@@ -11,7 +11,7 @@
 
 # Celebration Sheet monitor
 
-**Approved cadence update, 1 December 2026:** [GMKtec ten-minute change detection and hourly reconciliation](gmktec-col-monitor.md) is the approved next operational configuration. GitHub remains the only publisher and retains its best-effort hourly fallback. Local installation and real-edit qualification must be evidenced before reporting the ten-minute route live.
+**Current cadence, verified 16 December 2026:** [GMKtec ten-minute checks and due hourly reconciliation](gmktec-col-monitor.md#ordinary-operations) are installed. The [5:45 p.m. Toronto run](https://github.com/justinpfisher/Stammtisch/actions/runs/49924149123) came from the GMKtec task. The [earlier successful scheduled run](https://github.com/justinpfisher/Stammtisch/actions/runs/49912254185) came from hosted cron. GitHub remains the sole publisher, and its hosted hourly fallback remains best effort. The next genuine edit and first real failure handoff remain ordinary operational checks.
 
 The full Google Sheets monitor and publisher remain GitHub-hosted and **read-only toward the Celebration Google Sheet**. When publishing is enabled, a separate guarded step can update the website's two public data files and request a GitHub Pages build. The Sheet is never changed. Access uses Sheets `spreadsheets.get` with `includeGridData=true` and a service account restricted to `spreadsheets.readonly`.
 
