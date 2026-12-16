@@ -101,5 +101,21 @@
       "sourceLabel": "Family statement via CBS News and Reuters: morning in London",
       "verifiedOn": "2026-12-02"
     }
+  },
+  {
+    "memberId": "ken",
+    "name": "Paul Martin",
+    "born": "1938-08-28",
+    "actualDeathDate": "2026-12-13",
+    "actualDeathAt": "2026-12-13T14:30:00-05:00",
+    "sourceUrl": "https://www.reuters.com/world/americas/former-canadian-prime-minister-paul-martin-dies-2026-12-13/",
+    "sourceLabel": "Reuters, citing the Martin Family Initiative spokesperson",
+    "verifiedOn": "2026-12-16",
+    "evidenceUrls": [
+      "https://www.reuters.com/world/americas/former-canadian-prime-minister-paul-martin-dies-2026-12-13/",
+      "https://sencanada.ca/en/content/sen/chamber/451/debates/114db_2026-12-14-e?language=e",
+      "https://www.pm.gc.ca/en/news/statements/2026/12/13/statement-prime-minister-carney-passing-right-honourable-paul-martin"
+    ],
+    "evidenceMethod": "Reuters reports the actual time from the Martin Family Initiative. Senate Hansard independently confirms the December 13 date."
   }
 ]
