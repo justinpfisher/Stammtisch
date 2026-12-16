@@ -2027,6 +2027,13 @@ test('the scheduled queue retains a rejected destination and only verifies a sep
   assert.equal(legacy.dispatches.length,0);
   assert.equal(legacy.calls.ai,0);
 
+  const interrupted=setup();
+  interrupted.put('draft-recovery-private.json',{operation:'validate_destination_plan',reason:'invalid_history_chapter'});
+  interrupted.put('draft-private.json',{...candidate(),category:'club_history'});
+  assert.equal(interrupted.context.annalsAutoPublishCandidate_(id,false),false);
+  assert.equal(interrupted.dispatches.length,0);
+  assert.equal(interrupted.calls.ai,0);
+
   const reviewed=setup();
   const reviewedSource=reviewed.source.source;
   const publicEntry={...entry(),category:'club_history',title:reviewedSource.subject,summary:reviewedSource.excerpt,

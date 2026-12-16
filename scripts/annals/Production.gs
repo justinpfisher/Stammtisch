@@ -2044,7 +2044,8 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery, prepared) {
       Date.parse(source.source.receivedAt) < Date.parse(p.getProperty('ANNALS_ACTIVATED_AT'))) return false;
   if(draft.destinationPlan!==undefined&&(!prepared||draft.destinationPlan.annals!==true))return false;
   if (AnnalsProduction.requiresEditorialDestination(source.source,draft.category) ||
-      draft.destinationPlan===undefined && (annalsRead_(folder,'ai-response-private.json')||{}).destinationValidation) {
+      draft.destinationPlan===undefined && (annalsFile_(folder,'draft-recovery-private.json') ||
+        (annalsRead_(folder,'ai-response-private.json')||{}).destinationValidation)) {
     annalsNotifyDraftReady_(folder,'editorial_destination_required',true);
     return false;
   }
