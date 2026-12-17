@@ -40,7 +40,7 @@ class FakeLedger:
 
     def update(self, issue, state):
         self.updates.append(copy.deepcopy(state))
-        if self.fail_after_send and len(self.updates) == 2:
+        if self.fail_after_send and len(self.updates) == 3:
             raise RuntimeError("simulate lost ledger acknowledgement")
         self.record["body"] = sender.body(state)
         return self.record
@@ -252,7 +252,7 @@ class CoLPushTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "has not caught up"):
                 sender.live(current, COMMIT, APP, "unused", FakeLedger(state))
 
-    def test_retry_reuses_uuid_after_unknown_send_acknowledgement(self):
+    def test_lost_create_acknowledgement_preserves_the_key_without_reposting(self):
         old, current = self.event_data()
         state = self.state(old)
         ledger = FakeLedger(state, fail_after_send=True)
@@ -266,11 +266,14 @@ class CoLPushTests(unittest.TestCase):
              mock.patch.object(sender, "delivery_outcome", return_value=HANDOFF):
             with self.assertRaisesRegex(RuntimeError, "lost ledger"):
                 sender.live(current, COMMIT, APP, "test", ledger)
-            self.assertEqual(sender.live(current, COMMIT, APP, "test", ledger), "provider_handoff")
-        self.assertEqual(len(keys), 2)
-        self.assertEqual(keys[0], keys[1])
-        self.assertEqual(str(__import__("uuid").UUID(keys[0], version=4)), keys[0])
-        self.assertEqual(sender.parse(ledger.record["body"])["last_digest"], sender.digest(current))
+            self.assertEqual(sender.live(current, COMMIT, APP, "test", ledger), "delivery_review_required")
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(str(uuid.UUID(keys[0], version=4)), keys[0])
+        final = sender.parse(ledger.record["body"])
+        hold, = final["delivery_holds"].values()
+        self.assertEqual(hold["event"]["idempotency_key"], keys[0])
+        self.assertEqual(hold["outcome"], "create_unconfirmed")
+        self.assertEqual(final["last_digest"], sender.digest(current))
 
     def test_pending_retry_keeps_its_original_title_and_key(self):
         old, current = self.event_data()
@@ -279,7 +282,7 @@ class CoLPushTests(unittest.TestCase):
         key = str(uuid.uuid4())
         state = self.state(old)
         state["pending"] = {"digest": sender.digest(current), "commit": COMMIT, "app_id": APP,
-                            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "reservation_version": 1, "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
                             "events": [{**event, "title": prior_title, "idempotency_key": key, "result": None}]}
         ledger = FakeLedger(state)
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
@@ -300,11 +303,14 @@ class CoLPushTests(unittest.TestCase):
         state = self.state(old)
         event, = self.events(*self.event_data())
         state["pending"] = {"digest": sender.digest(DATA), "commit": COMMIT, "app_id": APP,
-                            "created_at": old_date, "events": [{**event, "idempotency_key": str(uuid.uuid4())}]}
+                            "reservation_version": 1, "created_at": old_date,
+                            "events": [{**event, "idempotency_key": str(uuid.uuid4())}]}
+        ledger = FakeLedger(state)
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
              mock.patch.object(sender, "create_message", side_effect=AssertionError("sent")):
-            with self.assertRaisesRegex(RuntimeError, "idempotency retry window"):
-                sender.live(DATA, COMMIT, APP, "test", FakeLedger(state))
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "test", ledger), "delivery_review_required")
+        hold, = sender.parse(ledger.record["body"])["delivery_holds"].values()
+        self.assertEqual(hold["outcome"], "reservation_outside_safe_scope")
 
 
     def test_legacy_checkpoint_migrates_without_historical_send(self):
@@ -383,7 +389,8 @@ class CoLPushTests(unittest.TestCase):
     def pending_pair(self):
         state = self.state(DATA)
         state["pending"] = {"digest": sender.digest(DATA), "commit": COMMIT, "app_id": APP,
-                            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "events": [
+                            "reservation_version": 1, "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                            "events": [
             {"title": f"Fictional alert {index}", "message": "Fictional event", "url": sender.LINK,
              "event_id": f"fictional-event-{index}", "idempotency_key": f"fictional-key-{index}", "result": None}
             for index in range(2)
@@ -430,16 +437,26 @@ class CoLPushTests(unittest.TestCase):
             self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", FakeLedger(unrelated)), "provider_handoff")
             self.assertEqual(send.call_count, 2)
 
-    def test_pending_pair_stops_on_unknown_first_response(self):
+    def test_unknown_create_is_held_while_the_other_current_event_can_send(self):
         state = self.pending_pair()
         ledger = FakeLedger(state)
-        with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
-             mock.patch.object(sender, "onesignal_open", return_value=io.BytesIO(b'{"id":"malformed"}')) as network:
-            with self.assertRaises(sender.OneSignalUnknownResponse):
-                sender.live(DATA, COMMIT, APP, "fixture", ledger)
-        network.assert_called_once()
-        self.assertEqual(ledger.updates, [])
-        self.assertEqual(sender.parse(ledger.record["body"])["pending"], state["pending"])
+        first, second = state["pending"]["events"]
+        def reply(request, **_):
+            if request.get_method() == "POST":
+                self.packet = json.loads(request.data)
+                if self.packet["idempotency_key"] == first["idempotency_key"]:
+                    return io.BytesIO(b'{"id":"malformed"}')
+                return io.BytesIO(json.dumps({"id": NOTICE}).encode())
+            return self.provider_view(self.packet)
+        with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
+              mock.patch.object(sender, "onesignal_open", side_effect=reply) as network):
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "delivery_review_required")
+            self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "delivery_review_required")
+        self.assertEqual([item.args[0].get_method() for item in network.call_args_list], ["POST", "POST", "GET"])
+        state = sender.parse(ledger.record["body"])
+        self.assertEqual(state["delivery_holds"][first["event_id"]]["outcome"], "create_unconfirmed")
+        self.assertEqual(state["delivery_receipts"][second["event_id"]]["outcome"], "provider_handoff")
+        self.assertNotIn(first["event_id"], state["seen_events"])
 
     def test_no_recipients_is_held_and_later_event_can_proceed_once(self):
         state = self.pending_pair()
@@ -465,7 +482,99 @@ class CoLPushTests(unittest.TestCase):
         self.assertEqual(ledger.reviews, [(first, "no_recipients")])
         self.assertIsNone(final["pending"])
 
-    def test_created_id_survives_failed_get_and_reconciles_get_only_on_changed_register(self):
+    def later_publication(self):
+        old, first = self.event_data()
+        pick = old["members"][3]["picks"][1]
+        pick.update(name="Second Fictional Person", born="1980-06-01", pick=2, counted=False,
+                    dateOfPassing=None, needsReview=False, marker=None)
+        for field in ("actualDeathDate", "actualDeathSource", "actualDeathAt", "actualDeathTimeSource",
+                      "dateSource", "allocationDecision"):
+            pick.pop(field, None)
+        first["members"][3]["picks"][1] = copy.deepcopy(pick)
+        later = copy.deepcopy(first)
+        later["members"][3]["picks"][1].update(
+            counted=True, points=54, dateOfPassing=later["asOf"], actualDeathDate=later["asOf"],
+            actualDeathSource={"sourceUrl": "https://example.com/second", "sourceLabel": "Family",
+                               "verifiedOn": later["asOf"],
+                               "evidenceUrls": ["https://example.com/second", "https://news.example.net/second"]})
+        later["members"][3]["score"] += 54
+        self.assertEqual(len(self.events(old, later)), 2)
+        return old, first, later
+
+    def test_older_receipt_cannot_block_a_later_published_passing(self):
+        old, first, later = self.later_publication()
+        old_event, = self.events(old, first)
+        _, new_event = self.events(old, later)
+        for case in ("get_timeout", "overdue", "expired", "uncertain_create"):
+            with self.subTest(case=case):
+                ledger = FakeLedger(self.state(old))
+                pending = {**old_event, "idempotency_key": str(uuid.uuid4()), "create_run": "123"}
+                if case != "uncertain_create":
+                    pending.update(provider_ref=sender.message_digest(NOTICE), create_outcome="accepted")
+                state = self.state(old)
+                state["pending"] = {"app_id": APP, "digest": sender.digest(first), "commit": COMMIT,
+                                    "created_at": (dt.datetime.now(dt.timezone.utc) -
+                                                   dt.timedelta(days=26 if case == "expired" else 1)).isoformat(),
+                                    "events": [pending]}
+                ledger = FakeLedger(state)
+                fresh_id = "c1c1c1c1-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+                def network(request, **_):
+                    target = request.full_url
+                    if request.get_method() == "POST":
+                        self.assertEqual(json.loads(request.data)["headings"]["en"], new_event["title"])
+                        return io.BytesIO(json.dumps({"id": fresh_id}).encode())
+                    if target.startswith(sender.BASE + "?"):
+                        if case == "get_timeout":
+                            raise TimeoutError("fixture older report is temporarily unavailable")
+                        self.assertEqual(case, "overdue")
+                        return io.BytesIO(json.dumps({"notifications": [{"id": NOTICE, "app_id": APP}]}).encode())
+                    if f"/{NOTICE}?app_id=" in target:
+                        self.assertEqual(case, "overdue")
+                        packet = sender.payload(APP, old_event["message"], "fixture", title=old_event["title"],
+                                                url=old_event["url"])
+                        return self.provider_view(packet, remaining=1, completed_at=None)
+                    self.assertIn(f"/{fresh_id}?app_id=", target)
+                    packet = sender.payload(APP, new_event["message"], "fixture", title=new_event["title"],
+                                            url=new_event["url"])
+                    return self.provider_view(packet, id=fresh_id)
+                with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
+                      mock.patch.object(sender, "historical", return_value=old),
+                      mock.patch.object(sender, "onesignal_open", side_effect=network) as provider):
+                    self.assertEqual(sender.live(later, COMMIT, APP, "fixture", ledger), "provider_handoff")
+                calls = [item.args[0].get_method() for item in provider.call_args_list]
+                recovery_reads = {"get_timeout": ["GET"], "overdue": ["GET", "GET"]}.get(case, [])
+                self.assertEqual(calls, ["POST", "GET", *recovery_reads])
+                settled = sender.parse(ledger.record["body"])
+                self.assertIsNone(settled["pending"])
+                self.assertIn(new_event["event_id"], settled["seen_events"])
+                self.assertNotIn(old_event["event_id"], settled["seen_events"])
+                expected = {"get_timeout": "provider_report_unavailable", "overdue": "provider_report_overdue",
+                            "expired": "provider_report_expired", "uncertain_create": "create_unconfirmed"}[case]
+                hold = settled["delivery_holds"][old_event["event_id"]]
+                self.assertEqual(hold["outcome"], expected)
+                self.assertEqual(hold["event"]["idempotency_key"], pending["idempotency_key"])
+                self.assertEqual(ledger.reviews, [(old_event["event_id"], expected)])
+
+    def test_superseded_unused_reservation_is_re_evaluated_on_current_publication(self):
+        old, first, later = self.later_publication()
+        first_event, = self.events(old, first)
+        state = self.state(old)
+        unused_key = str(uuid.uuid4())
+        state["pending"] = {"digest": sender.digest(first), "commit": COMMIT, "app_id": APP,
+                            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(), "reservation_version": 1,
+                            "events": [{**first_event, "idempotency_key": unused_key}]}
+        ledger = FakeLedger(state)
+        with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
+              mock.patch.object(sender, "historical", return_value=old),
+              mock.patch.object(sender, "create_message", side_effect=[("accepted", NOTICE),
+                  ("accepted", "c1c1c1c1-bbbb-4ccc-8ddd-eeeeeeeeeeee")]) as create,
+              mock.patch.object(sender, "delivery_outcome", return_value=HANDOFF)):
+            self.assertEqual(sender.live(later, COMMIT, APP, "fixture", ledger), "provider_handoff")
+        self.assertEqual(create.call_count, 2)
+        self.assertNotIn(unused_key, [call.args[1]["idempotency_key"] for call in create.call_args_list])
+        self.assertEqual(sender.parse(ledger.record["body"])["delivery_holds"], {})
+
+    def test_failed_get_original_message_reopens_get_only_on_changed_register(self):
         old, new = self.event_data()
         ledger = FakeLedger(self.state(old))
         def create(request, **_):
@@ -477,42 +586,43 @@ class CoLPushTests(unittest.TestCase):
         with mock.patch.object(sender.verify, "same_public_register", return_value=True), \
              mock.patch.object(sender, "historical", return_value=old), \
              mock.patch.object(sender, "onesignal_open", side_effect=create) as network:
-            with self.assertRaises(TimeoutError):
-                sender.live(new, COMMIT, APP, "fixture", ledger)
+            self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "delivery_review_required")
         self.assertEqual([item.args[0].get_method() for item in network.call_args_list], ["POST", "GET"])
 
         recorded = sender.parse(ledger.record["body"])
-        self.assertEqual(recorded["pending"]["events"][0]["provider_ref"], sender.message_digest(NOTICE))
+        event_id, = recorded["delivery_holds"]
+        self.assertEqual(recorded["delivery_holds"][event_id]["event"]["provider_ref"], sender.message_digest(NOTICE))
         self.assertNotIn(NOTICE, ledger.record["body"])
         reopened = FakeLedger(recorded)
         changed = copy.deepcopy(new)
         changed["members"][0]["score"] += 1
-        create_types = {"notifications": [{"id": NOTICE, "app_id": APP}]}
-        with mock.patch.object(sender.verify, "same_public_register", side_effect=AssertionError("unexpected publish gate")), \
-             mock.patch.object(sender, "onesignal_open", side_effect=[
-                 io.BytesIO(json.dumps(create_types).encode()),
-                 self.provider_view(self.packet, successful=2, failed=1)]) as network:
-            self.assertEqual(sender.live(changed, COMMIT, APP, "fixture", reopened), "delivery_review_required")
+        listing = {"notifications": [{"id": NOTICE, "app_id": APP}]}
+        with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
+              mock.patch.object(sender, "historical", return_value=old),
+              mock.patch.object(sender, "onesignal_open", side_effect=[
+                  io.BytesIO(json.dumps(listing).encode()),
+                  self.provider_view(self.packet, successful=2, failed=1)]) as network):
+            self.assertEqual(sender.live(changed, COMMIT, APP, "fixture", reopened), "held_receipts_reconciled")
         self.assertEqual([item.args[0].get_method() for item in network.call_args_list], ["GET", "GET"])
-        event_id = recorded["pending"]["events"][0]["event_id"]
         final = sender.parse(reopened.record["body"])
         self.assertEqual(final["delivery_receipts"][event_id]["outcome"], "partial_handoff")
-        self.assertEqual(reopened.reviews, [(event_id, "partial_handoff")])
+        self.assertEqual(final["delivery_holds"], {})
         self.assertEqual(final["last_digest"], sender.digest(new))
         self.assertNotIn(NOTICE, reopened.record["body"])
 
     def test_missing_or_misbound_active_receipt_never_reposts(self):
         state = self.pending_pair()
         event = state["pending"]["events"][0]
+        state["pending"]["events"] = [event]
         event.update(provider_ref=sender.message_digest(NOTICE), create_outcome="accepted", create_run="123")
         for collection in ([], [{"id": NOTICE, "app_id": "somewhere-else"}]):
             with self.subTest(collection=collection), mock.patch.object(
                     sender, "onesignal_open", return_value=io.BytesIO(json.dumps({"notifications": collection}).encode())) as network:
                 ledger = FakeLedger(state)
-                with self.assertRaises(sender.OneSignalUnknownResponse):
-                    sender.live(DATA, COMMIT, APP, "fixture", ledger)
+                self.assertEqual(sender.live(DATA, COMMIT, APP, "fixture", ledger), "delivery_review_required")
                 self.assertEqual(network.call_args.args[0].get_method(), "GET")
-                self.assertEqual(ledger.updates, [])
+                hold, = sender.parse(ledger.record["body"])["delivery_holds"].values()
+                self.assertEqual(hold["outcome"], "provider_report_unavailable")
         packet = sender.payload(APP, event["message"], event["idempotency_key"], title=event["title"])
         with mock.patch.object(sender, "onesignal_open", return_value=self.provider_view(packet, url="https://example.net/other")):
             with self.assertRaises(sender.OneSignalUnknownResponse):
@@ -568,7 +678,9 @@ class CoLPushTests(unittest.TestCase):
             self.assertEqual(sender.live(new, COMMIT, APP, "fixture", ledger), "provider_receipt_pending")
         state = sender.parse(ledger.record["body"])
         self.assertEqual(state["delivery_receipts"], {})
-        self.assertEqual(state["pending"]["events"][0]["provider_ref"], sender.message_digest(NOTICE))
+        self.assertIsNone(state["pending"])
+        hold, = state["delivery_holds"].values()
+        self.assertEqual(hold["event"]["provider_ref"], sender.message_digest(NOTICE))
         self.assertEqual(ledger.reviews, [])
 
     def test_pending_first_report_does_not_strand_second_event_if_register_changes(self):
@@ -593,9 +705,11 @@ class CoLPushTests(unittest.TestCase):
         changed = copy.deepcopy(DATA)
         changed["members"][0]["score"] += 1
         listing = io.BytesIO(json.dumps({"notifications": [{"id": NOTICE, "app_id": APP}]}).encode())
-        with mock.patch.object(sender, "onesignal_open", side_effect=[
-                listing, self.provider_view(first_packet)]) as network:
-            self.assertEqual(sender.live(changed, COMMIT, APP, "fixture", reopened), "provider_handoff")
+        with (mock.patch.object(sender.verify, "same_public_register", return_value=True),
+              mock.patch.object(sender, "historical", return_value=DATA),
+              mock.patch.object(sender, "onesignal_open", side_effect=[
+                  listing, self.provider_view(first_packet)]) as network):
+            self.assertEqual(sender.live(changed, COMMIT, APP, "fixture", reopened), "held_receipts_reconciled")
         self.assertEqual([call.args[0].get_method() for call in network.call_args_list], ["GET", "GET"])
         self.assertIsNone(sender.parse(reopened.record["body"])["pending"])
 
