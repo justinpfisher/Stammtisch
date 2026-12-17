@@ -43,6 +43,11 @@ class OneSignalPartialDelivery(RuntimeError):
     """The provider created a message but reported recipient errors."""
 
 
+PROVIDER_ERRORS = (HTTPException, OSError, OneSignalUnknownResponse)
+REPORT_WAIT = dt.timedelta(days=1)
+RECOVERY_READS_PER_RUN = 4
+
+
 class RejectProviderRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Never forward a provider authorization header or request off origin.
@@ -268,7 +273,7 @@ class Ledger:
         if not run.isascii() or not run.isdecimal():
             raise ValueError("Missing ordinary sender run identity")
         message = (f"An ordinary CoL push needs owner review ({receipt['outcome']}). "
-                   f"Check the provider report using [the original workflow]({self.web_url}/actions/runs/{run}) "
+                   f"Check the provider report using [the sender run]({self.web_url}/actions/runs/{run}) "
                    f"and the delivery checkpoint.\n\n{marker}")
         open_issue = None
         for issue in self.issues(REVIEW_TITLE, "all"):
@@ -433,20 +438,149 @@ def save_checkpoint(ledger, issue, state):
 
 
 def report_delivery_reviews(ledger, issue, state):
-    for event_id, receipt in state["delivery_receipts"].items():
-        if receipt["outcome"] != "provider_handoff" and "review_issue" not in receipt:
-            try:
-                receipt["review_issue"] = ledger.report_delivery(event_id, receipt)
-                save_checkpoint(ledger, issue, state)
-            except (HTTPException, OSError, RuntimeError, ValueError, KeyError):
-                # Preserve the durable provider outcome and retry the owner
-                # notice separately. An issue outage must not stop other alerts.
-                receipt.pop("review_issue", None)
-    all_reported = all(receipt["outcome"] == "provider_handoff" or "review_issue" in receipt
-                       for receipt in state["delivery_receipts"].values())
+    reviewable = {**state["delivery_receipts"], **state["delivery_holds"]}
+    all_reported = True
+    for event_id, receipt in reviewable.items():
+        if receipt["outcome"] in {"provider_handoff", "provider_receipt_pending"} or "review_issue" in receipt:
+            continue
+        try:
+            receipt["review_issue"] = ledger.report_delivery(event_id, receipt)
+            save_checkpoint(ledger, issue, state)
+        except (HTTPException, OSError, RuntimeError, ValueError, KeyError):
+            # A failure issue is separate from the provider outcome and sender.
+            receipt.pop("review_issue", None)
+            all_reported = False
     if not all_reported:
         print("CoL push review notice pending; retained for recovery.", file=sys.stderr)
     return all_reported
+
+
+def event_packet(app_id, event):
+    return payload(app_id, event["message"], event["idempotency_key"], title=event["title"], url=event["url"])
+
+
+def shelve_delivery(state, batch, event, outcome, now, checked=False):
+    state["delivery_holds"][event["event_id"]] = {
+        "app_id": batch.get("app_id"), "created_at": batch["created_at"], "event": event,
+        "outcome": outcome, "last_checked_at": now.isoformat() if checked else "",
+        "create_run": event.get("create_run") or os.getenv("GITHUB_RUN_ID", ""),
+    }
+
+
+def finish_delivery(state, event, receipt, hold=None):
+    event_id = event["event_id"]
+    completed = {**receipt, "create_run": event.get("create_run") or (hold or {}).get("create_run", "")}
+    if hold and "review_issue" in hold:
+        completed["review_issue"] = hold["review_issue"]
+    state["delivery_receipts"][event_id] = completed
+    state["delivery_holds"].pop(event_id, None)
+    if receipt["outcome"] in {"provider_handoff", "partial_handoff"}:
+        state["seen_events"] = sorted(set(state["seen_events"]) | {event_id})
+
+
+def process_reservations(ledger, issue, state, current, current_hash, commit, app_id, key, now, published=False):
+    batch = state["pending"]
+    same_publication = batch["digest"] == current_hash
+    bound_app = batch.get("app_id") == app_id
+    new_reservation = batch.get("reservation_version") == 1
+    for event in batch["events"]:
+        event_id = event["event_id"]
+        if (event_id in state["delivery_receipts"] or event_id in state["delivery_holds"]
+                or event_id in state["seen_events"]):
+            continue
+        if event.get("provider_ref"):
+            outcome = "provider_receipt_pending" if bound_app else "provider_app_binding_changed"
+            shelve_delivery(state, batch, event, outcome, now)
+            continue
+        if not new_reservation or event.get("create_run") is not None:
+            shelve_delivery(state, batch, event, "create_unconfirmed", now)
+            continue
+        if not same_publication:
+            # This reservation version records a Create attempt before the request.
+            # A proven unused key can be discarded and the new public data re-evaluated.
+            continue
+        if not bound_app or not key_is_fresh(batch["created_at"], now=now):
+            shelve_delivery(state, batch, event, "reservation_outside_safe_scope", now)
+            continue
+        if not published:
+            if not verify.same_public_register(current, commit, attempts=2, pause=4):
+                raise RuntimeError("Public CoL register has not caught up to the commit")
+            published = True
+        event["create_run"] = os.getenv("GITHUB_RUN_ID", "")
+        save_checkpoint(ledger, issue, state)  # durable attempt before the only POST
+        packet = event_packet(app_id, event)
+        try:
+            creation, message_id = create_message(key, packet)
+        except PROVIDER_ERRORS:
+            shelve_delivery(state, batch, event, "create_unconfirmed", now)
+            save_checkpoint(ledger, issue, state)
+            continue
+        if creation == "no_recipients":
+            finish_delivery(state, event, {"outcome": creation})
+            save_checkpoint(ledger, issue, state)
+            continue
+
+        event.update(provider_ref=message_digest(message_id), create_outcome=creation)
+        save_checkpoint(ledger, issue, state)  # confirmed provider reference before any GET
+        try:
+            receipt = delivery_outcome(key, packet, message_id, creation)
+        except PROVIDER_ERRORS:
+            shelve_delivery(state, batch, event, "provider_report_unavailable", now, checked=True)
+        else:
+            if receipt is None:
+                shelve_delivery(state, batch, event, "provider_receipt_pending", now, checked=True)
+            else:
+                finish_delivery(state, event, receipt)
+        save_checkpoint(ledger, issue, state)
+
+    state["pending"] = None
+    if same_publication:
+        state["last_digest"] = batch["digest"]
+        outcomes = {(state["delivery_receipts"].get(event["event_id"])
+                     or state["delivery_holds"].get(event["event_id"])
+                     or {"outcome": "provider_handoff"})["outcome"] for event in batch["events"]}
+        if outcomes == {"provider_handoff"}:
+            state["last_result"] = "provider_handoff"
+        elif outcomes <= {"provider_receipt_pending", "provider_handoff"}:
+            state["last_result"] = "provider_receipt_pending"
+        else:
+            state["last_result"] = "delivery_review_required"
+    save_checkpoint(ledger, issue, state)
+
+
+def recover_held_receipts(ledger, issue, state, app_id, key, now):
+    candidates = []
+    for event_id, hold in state["delivery_holds"].items():
+        if not hold["event"].get("provider_ref"):
+            continue  # unresolved Create stays reserved for exact owner reconciliation
+        if hold["app_id"] != app_id or not key_is_fresh(hold["created_at"], now=now):
+            outcome = ("provider_app_binding_changed" if hold["app_id"] != app_id
+                       else "provider_report_expired")
+            if hold["outcome"] != outcome:
+                hold["outcome"] = outcome
+                save_checkpoint(ledger, issue, state)
+        elif hold["last_checked_at"] != now.isoformat():
+            candidates.append((event_id, hold))
+    candidates.sort(key=lambda entry: entry[1]["last_checked_at"])
+    reconciled = 0
+    for _, hold in candidates[:RECOVERY_READS_PER_RUN]:
+        event = hold["event"]
+        hold["last_checked_at"] = now.isoformat()
+        try:
+            message_id = recover_message_id(key, app_id, event["provider_ref"])
+            receipt = delivery_outcome(key, event_packet(app_id, event), message_id, event["create_outcome"])
+        except PROVIDER_ERRORS:
+            hold["outcome"] = "provider_report_unavailable"
+        else:
+            if receipt is None:
+                reserved = dt.datetime.fromisoformat(hold["created_at"].replace("Z", "+00:00"))
+                if now - reserved >= REPORT_WAIT:
+                    hold["outcome"] = "provider_report_overdue"
+            else:
+                finish_delivery(state, event, receipt, hold)
+                reconciled += 1
+        save_checkpoint(ledger, issue, state)
+    return reconciled
 
 
 def historical(commit):
@@ -502,85 +636,41 @@ def live(current, commit, app_id, api_key, ledger, confirmations=()):
             for event in pending["events"]):
         return "pending_held_for_review"
     receipts = state.setdefault("delivery_receipts", {})
-    notices_reported = report_delivery_reviews(ledger, issue, state)
-    if state["last_digest"] == current_hash and pending is None:
-        return "no_change" if notices_reported else "review_notice_pending"
-    current_is_published = False
-    if pending is None:
+    holds = state.setdefault("delivery_holds", {})
+    now = dt.datetime.now(dt.timezone.utc)
+    result = "no_change"
+    if pending is not None:
+        process_reservations(ledger, issue, state, current, current_hash, commit, app_id, api_key, now)
+        if pending["digest"] == current_hash:
+            result = state["last_result"]
+
+    if state["last_digest"] != current_hash:
         if not verify.same_public_register(current, commit, attempts=2, pause=4):
             raise RuntimeError("Public CoL register has not caught up to the commit")
-        current_is_published = True
         previous = historical(state.get("last_commit"))
-        excluded = set(state["seen_events"]) | receipts.keys()
+        excluded = set(state["seen_events"]) | receipts.keys() | holds.keys()
         events = event_notifications(previous, current, excluded, state["not_before"],
                                      confirmations=confirmations)
-        if not events:
-            # Keep undecided new events eligible when their allocations become confirmed.
-            return "no_confirmed_new_events"
-        pending = {"digest": current_hash, "commit": commit, "app_id": app_id,
-                   "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-                   "events": [{**event, "idempotency_key": str(uuid.uuid4())} for event in events]}
-        state["pending"] = pending
-        save_checkpoint(ledger, issue, state)  # stable UUID per event BEFORE any send
-    if pending.get("app_id") != app_id or not pending["events"]:
-        raise RuntimeError("Pending push lacks a verified app or event binding; review required")
-
-    waiting_for_receipt = False
-    for event in pending["events"]:
-        event_id = event["event_id"]
-        if event_id in receipts:
-            continue
-        if event.get("result"):
-            raise RuntimeError("Legacy push result lacks a provider receipt; review required")
-        packet = payload(app_id, event["message"], event["idempotency_key"],
-                         title=event["title"], url=event["url"])
-        if event.get("provider_ref"):
-            message_id = recover_message_id(api_key, app_id, event["provider_ref"])
+        if events:
+            state["pending"] = {
+                "digest": current_hash, "commit": commit, "app_id": app_id,
+                "created_at": now.isoformat(), "reservation_version": 1,
+                "events": [{**event, "idempotency_key": str(uuid.uuid4())} for event in events],
+            }
+            save_checkpoint(ledger, issue, state)
+            process_reservations(ledger, issue, state, current, current_hash, commit, app_id, api_key, now,
+                                 published=True)
+            result = state["last_result"]
         else:
-            if pending["digest"] != current_hash:
-                raise RuntimeError("New publication superseded an unacknowledged push; review before retry")
-            if not key_is_fresh(pending["created_at"]):
-                raise RuntimeError("Pending push older than safe idempotency retry window")
-            if not current_is_published:
-                if not verify.same_public_register(current, commit, attempts=2, pause=4):
-                    raise RuntimeError("Public CoL register has not caught up to the commit")
-                current_is_published = True
-            creation, message_id = create_message(api_key, packet)
-            create_run = os.getenv("GITHUB_RUN_ID", "")
-            if creation == "no_recipients":
-                receipts[event_id] = {"outcome": creation, "create_run": create_run}
-                save_checkpoint(ledger, issue, state)
-                continue
-            event.update(provider_ref=message_digest(message_id), create_outcome=creation, create_run=create_run)
-            save_checkpoint(ledger, issue, state)  # provider receipt before any GET
-
-        receipt = delivery_outcome(api_key, packet, message_id, event["create_outcome"])
-        if receipt is None:
-            # The message already has a durable provider reference. Let the
-            # other events in this exact published batch reach their own receipts.
-            waiting_for_receipt = True
-            continue
-        receipts[event_id] = {**receipt, "create_run": event["create_run"]}
-        if receipt["outcome"] in {"provider_handoff", "partial_handoff"}:
-            state["seen_events"] = sorted(set(state["seen_events"]) | {event_id})
-        save_checkpoint(ledger, issue, state)
-
-    if waiting_for_receipt:
-        if notices_reported:
-            report_delivery_reviews(ledger, issue, state)
-        reserved = dt.datetime.fromisoformat(pending["created_at"].replace("Z", "+00:00"))
-        if dt.datetime.now(dt.timezone.utc) - reserved >= dt.timedelta(seconds=packet["ttl"]):
-            raise RuntimeError("OneSignal push still lacks a terminal receipt after its delivery lifetime")
-        return "provider_receipt_pending"
-
-    # Preserve the original baseline commit. A later genuine edit can still
-    # resolve another event whose points had not been confirmed in this batch.
-    outcomes = {receipts[event["event_id"]]["outcome"] for event in pending["events"]}
-    result = "delivery_review_required" if outcomes != {"provider_handoff"} else "provider_handoff"
-    state.update(last_digest=pending["digest"], pending=None, last_result=result)
-    save_checkpoint(ledger, issue, state)
-    if notices_reported:
-        report_delivery_reviews(ledger, issue, state)
+            result = "no_confirmed_new_events"
+    recovered = recover_held_receipts(ledger, issue, state, app_id, api_key, now)
+    if not report_delivery_reviews(ledger, issue, state) and result == "no_change":
+        return "review_notice_pending"
+    if recovered and result in {"no_change", "provider_receipt_pending", "no_confirmed_new_events"}:
+        return "held_receipts_reconciled"
+    if result in {"no_change", "provider_receipt_pending"} and any(
+            hold["outcome"] != "provider_receipt_pending" for hold in holds.values()):
+        return "delivery_review_required"
     return result
 
 
