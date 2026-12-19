@@ -1,4 +1,4 @@
-import {annualRedraftEnded} from './col-club-state.mjs';
+import {annualRedraftEnded, competitionYearAt} from './col-club-state.mjs';
 import { ageAt, basePoints, cavalcadeRule, copycatRule } from './celebration-rules.mjs';
 import {firstReportDate, isProtectedPick, competitionYearForDeathDate, correctedCompetitionYear, isJettisonEligible} from './col-club-state.mjs?v=col-renewal-snapshot-20261021';
 
@@ -108,6 +108,19 @@ export function awardEvents(data, clubState = null) {
       diamond:event.entries.some(p => isProtectedPick(p,p.memberId,clubState,diedOn)),
       allocations:event.entries.filter(p => p.counted).map(p => ({id:p.memberId, name:p.memberName, points:p.points})) };
   });
+}
+
+export function openDroughtBonus(data, now = new Date()) {
+  const progress = data.droughtProgress;
+  if (!progress || !Number.isInteger(progress.thresholdDays) || progress.thresholdDays < 1 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(progress.since) || !Number.isFinite(Date.parse(progress.since)))
+    return null;
+  const activeYear = competitionYearAt(now.toISOString().replace(/\.\d{3}Z$/,'Z'));
+  if (activeYear !== null && activeYear !== data.year) return null;
+  const current = new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',
+    timeZone:'America/Toronto'}).format(now);
+  const dryDays = Math.max(0,daysBetween(progress.since,current)-1);
+  return {dryDays, thresholdDays:progress.thresholdDays, points:Math.max(0,dryDays-progress.thresholdDays+1)};
 }
 
 export function calculateAwards(data, settings = data.awardSettings ?? {}, policy = {}, clubState = null) {
@@ -287,6 +300,11 @@ export function calculateAwards(data, settings = data.awardSettings ?? {}, polic
   cards.push({id:'birthday-buffet', title:'Birthday Buffet', status:buffet.length ? 'Recorded birthday dates' : 'No birthday dates noted',
     value:buffet.length ? names(buffet.map(x => ({name:x.recipient}))) : 'No match noted', description:'The Club uses the date recorded in its shared spreadsheet as the first WhatsApp report date, unless corrected.',
     details:buffet.map(x => `${x.name} · ${dateText(x.date)} · Possible birthday member: ${x.recipient}. Recorded allocation: ${x.allocations.map(a => `${a.name} ${a.points}`).join(', ') || 'none'}${x.decision ? `. ${x.decision}` : x.expected === null ? '. Age at death needs confirmation.' : `. Indicative age-based value: ${x.expected} points. The Sheet's recorded awards remain authoritative.`}`).concat(['The spreadsheet date is accepted by default unless a member corrects it. Previous Club awards remain as recorded; this preview does not independently award points.'], [`Birthday register (${data.year}, Metric first): ${birthdayDisplay}.`])});
+  const openDrought=openDroughtBonus(data);
+  if(openDrought)cards.push({id:'drought-bonus',title:'Drought bonus',status:'Current competition',
+    value:openDrought.points+' '+(openDrought.points===1?'point':'points')+' available',
+    description:openDrought.dryDays+' full days without a passing. The threshold is '+openDrought.thresholdDays+' days.',
+    details:['The bonus goes to the member whose selection ends the drought. A Diamond doubles it. Renewal resets the count.']});
   const adjustments=data.ruleAwards??[];
   if(adjustments.length)cards.push({id:'rule-adjustments',title:'Rule adjustments',status:'Recorded points',
     value:'Included in the standings',description:'Additional points recorded separately from ordinary celebrity awards.',

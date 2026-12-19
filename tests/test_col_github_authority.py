@@ -78,6 +78,39 @@ class RuleAddendaTests(unittest.TestCase):
         self.assertEqual(decided["ruleAwards"][0]["points"],1)
         self.assertEqual(decided["ruleAwards"][0]["pickId"],"matt-5")
 
+
+    def test_chronology_ignores_provably_pre_season_unverified_rows_only(self):
+        base, club = rule_fixture()
+        base["members"][0]["picks"].append({
+            "id":"matt-7","pick":3,"name":"Fictional archive passing","born":"1930-01-01",
+            "dateOfPassing":"2026-04-29","counted":True,"points":4
+        })
+        base["members"][0]["score"] += 4
+        self.assertEqual(len(authority.apply_awarded_points(base,club)["ruleAwards"]),1)
+        base["members"][0]["picks"][-1]["dateOfPassing"] = "2026-05-03"
+        blocked = authority.apply_awarded_points(base,club)
+        self.assertEqual(blocked["ruleAwardHolds"],["drought_verified_dates_needed"])
+        self.assertNotIn("droughtProgress",blocked)
+
+    def test_open_drought_preserves_standings_and_records_the_growing_bounty(self):
+        base, club = rule_fixture()
+        picks = base["members"][0]["picks"]
+        base["members"][0]["picks"] = picks[1:]
+        base["members"][0]["score"] = -1
+        projected = authority.apply_awarded_points(base,club)
+        self.assertEqual(projected["members"][0]["score"],-1)
+        self.assertNotIn("ruleAwards",projected)
+        self.assertEqual(projected["droughtProgress"],{"since":"2026-05-04","thresholdDays":10})
+
+    def test_undeclared_second_numbered_owner_prevents_unilateral_historical_bonus(self):
+        base, club = rule_fixture()
+        shared = dict(base["members"][0]["picks"][0],id="marc-3",pick=4,counted=False,
+                      dateOfPassing=None,actualDeathDate=None,points=0)
+        base["members"].append({"id":"marc","score":0,"picks":[shared]})
+        held = authority.apply_awarded_points(base,club)
+        self.assertEqual(held["ruleAwardHolds"],["drought_ending_owner:2026-05-15"])
+        self.assertNotIn("ruleAwards",held)
+
     def test_member_age_is_added_to_the_correct_season_with_private_kin(self):
         base, club = rule_fixture()
         club["memberPassings"]=[{"memberId":"matt","diedOn":"2026-05-15","age":87}]

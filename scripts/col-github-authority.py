@@ -163,19 +163,26 @@ def drought_events(data, first_day):
     groups = {}
     for member in data["members"]:
         for pick in member["picks"]:
-            if pick.get("counted") or pick.get("dateOfPassing"):
-                groups.setdefault(_key(pick["name"], pick["born"]), []).append((member["id"], pick))
+            groups.setdefault(_key(pick["name"], pick["born"]), []).append((member["id"], pick))
     by_day = {}
-    for identity, rows in groups.items():
+    for identity, matches in groups.items():
+        rows = [(member, pick) for member, pick in matches if pick.get("counted") or pick.get("dateOfPassing")]
+        if not rows:
+            continue
         dates = {p.get("actualDeathDate") or (p.get("dateSource") or {}).get("dateOfPassing")
                  for _, p in rows} - {None, ""}
         times = {p["actualDeathAt"] for _, p in rows if p.get("actualDeathAt")}
+        if not dates:
+            reports = [p.get("dateOfPassing") for _, p in rows]
+            if all(report and _day(report)<first_day for report in reports):
+                continue  # A passing cannot occur after its established Club discovery.
+            return None
         if len(dates) != 1 or len(times) > 1:
             return None
         local_day = next(iter(dates))
         instant = _toronto(next(iter(times)), local_day) if times else None
         day = instant.date() if instant else _day(local_day)
-        owners = [(member, p) for member, p in rows if type(p["pick"]) is int]
+        owners = [(member, p) for member, p in matches if type(p["pick"]) is int]
         if day >= first_day:
             by_day.setdefault(day, []).append((identity, owners, instant))
     return by_day
@@ -204,11 +211,11 @@ def rule_awards(data, club):
               for record in member_passings(club) if competition_year_for_member(record) == year]
     season = drought_season(club, year)
     if season is None:
-        return awards, []
+        return awards, [], None
     first = _day(season["firstDay"])
     events = drought_events(data, first)
     if events is None:
-        return awards, ["drought_verified_dates_needed"]
+        return awards, ["drought_verified_dates_needed"], None
     choices = {_day(e["diedOn"]): _key(e["name"], e["born"]) for e in season["endings"]}
     previous, threshold, holds = first, season["thresholdDays"], []
     for day, candidates in sorted(events.items()):
@@ -228,7 +235,7 @@ def rule_awards(data, club):
                     "dryDays": dry_days, "thresholdDays": threshold,
                     "multiplier": multiplier, "pickId": pick["id"], "name": pick["name"]})
         previous = day
-    return awards, holds
+    return awards, holds, {"thresholdDays": threshold, "since": previous.isoformat()}
 
 
 def award_points(data):
@@ -290,7 +297,11 @@ def apply_awarded_points(data,club):
             raise ValueError("GitHub correction source identity changed or award unrecorded")
         pick["points"]=c["points"]
         touched.add(c["memberId"])
-    awards, unresolved = rule_awards(out, club)
+    awards, unresolved, progress = rule_awards(out, club)
+    if progress is None:
+        out.pop("droughtProgress", None)
+    else:
+        out["droughtProgress"] = progress
     if awards or unresolved or "ruleAwards" in out or "ruleAwardHolds" in out:
         touched.update(members)
         out.pop("ruleAwards", None)
