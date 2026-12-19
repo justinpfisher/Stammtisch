@@ -55,7 +55,7 @@ function mock() {
       assert.ok(files.has('ai-attempt-private.json'));
       assert.equal(options.followRedirects, false);
       assert.equal(JSON.parse(options.payload).store, false);
-      return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ status: 'completed', output: [{ type:'message', content:[{type:'output_text',text:JSON.stringify(candidate())}]}] }) };
+      return { getResponseCode: () => 200, getContentText: () => JSON.stringify(completedResponse(candidate())) };
     } }
   };
   vm.createContext(context);
@@ -153,10 +153,28 @@ test('budget admits at most fifty ten-cent attempts, never refunds uncertainty, 
   for(const bad of [null,{}, {...ledger,reservedCents:-1},{...ledger,reservedCents:'0'}])assert.throws(()=>core.reserve(bad,'2026-10'));
   assert.throws(()=>core.reserve(ledger,'2026-09'));
 });
+function completedResponse(raw,model=core.MODEL) {
+  return {model,status:'completed',output:[{type:'message',role:'assistant',status:'completed',
+    content:[{type:'output_text',text:JSON.stringify(raw)}]}]};
+}
+
+test('Luna reads one completed assistant JSON result and ignores only leading reasoning metadata',()=>{
+  const model=core.MODEL, envelope=completedResponse({ok:true});
+  const [message]=envelope.output, reasoning={type:'reasoning',id:'fictional',summary:[]};
+  assert.deepEqual(core.responseOutput({...envelope,output:[reasoning,message]},undefined,model),{ok:true});
+  for(const output of [[reasoning],[message,message],[message,reasoning],[{type:'function_call'},message],
+    [{...reasoning,status:'incomplete'},message],[{...message,role:'user'}],[{...message,status:'incomplete'}],
+    [{...message,content:[{type:'refusal'}]}]]) {
+    assert.throws(()=>core.responseOutput({...envelope,output},undefined,model));
+  }
+  for(const returnedModel of [undefined,'gpt-4.1-mini-2025-04-14','unexpected-model'])
+    assert.throws(()=>core.responseOutput({...envelope,model:returnedModel},undefined,model),/Unexpected AI model/);
+});
+
 test('AI request has no tools, remote URLs or publication controls; rejects excessive sources and incomplete/refusal output', () => {
   const source='EMAIL SUBJECT (original field):\nKen: A fictional remark.\n\nEMAIL BODY (original field):\n';
   const req=core.request(source,[]);
-  assert.equal(req.store,false);assert.equal(req.model,'gpt-4.1-mini-2025-04-14');assert.equal(req.max_output_tokens,4000);
+  assert.equal(req.store,false);assert.equal(req.model,'gpt-6-luna');assert.deepEqual(req.reasoning,{effort:'none'});assert.equal(req.max_output_tokens,4000);
   assert.equal(req.tools,undefined);assert.equal(req.input[0].content[0].text,source);
   assert.equal(core.candidate({...candidate(),category:'quotation',quoteVerbatim:'A fictional remark.',
     recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]},
@@ -816,9 +834,7 @@ test('an authenticated recipe reaches exact signed live content and resumes the 
     if(url.includes('api.openai.com')){
       assessments++;
       assert.equal(JSON.parse(options.payload).store,false);
-      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'completed',output:[{
-        type:'message',content:[{type:'output_text',text:JSON.stringify(modelResult)}]
-      }]})};
+      return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(completedResponse(modelResult))};
     }
     if(url.includes('/dispatches')){dispatchCount++;return{getResponseCode:()=>204}}
     serveCalls++;
@@ -1250,6 +1266,18 @@ test('private contributor portrait permissions require individual owner attestat
   assert.throws(()=>x.context.annalsRecordVerifiedContributorPortraitPermissions('valid',true,evidence),/Operation held/);
 });
 
+test('a captured text repair cannot substitute the active runtime model for its archived attempt',()=>{
+  const {context,files,calls,id}=capturedTextFixture();
+  const file=files.get('ai-response-private.json'), evidence=JSON.parse(file.getBlob().getDataAsString());
+  for(const changed of [{...evidence,model:core.MODEL},
+    {...evidence,responseText:JSON.stringify({...JSON.parse(evidence.responseText),model:core.MODEL})}]) {
+    file.setContent(JSON.stringify(changed));
+    assert.throws(()=>context.annalsRecoverCapturedTextDraft('valid',id,true),/Operation held/);
+    assert.ok(!files.has('draft-private.json'));
+  }
+  assert.equal(calls.ai,0);
+});
+
 test('owner-confirmed quarantine preserves source, attempts and budget and blocks future drafting and publishing', () => {
   const { context, props, files, folder, calls } = mock(), id = 'd'.repeat(64);
   const original = files.get('source-private.json').getBlob().getDataAsString();
@@ -1337,18 +1365,18 @@ test('none image flag is conservatively false only when the request is known to 
   assert.throws(()=>core.response(response),/Invalid image review/);
   assert.match(core.request('Synthetic text.',[]).instructions,/When no image is provided/);
 });
-function capturedTextFixture() {
+function capturedTextFixture(model='gpt-4.1-mini-2025-04-14') {
   const state=mock(),{context,props,folder}=state,id='7'.repeat(64),sender='member@example.test';
   props.ANNALS_ALLOWED_SENDERS=sender;
   props.ANNALS_ACTIVATED_AT='2026-10-08T00:00:00Z';
   folder.createFile('consent-registry-private.json',JSON.stringify({schemaVersion:1,members:{[sender]:{status:'active',scope:'future_text_ai_drafting',consentedAt:'2026-10-08T00:00:00Z',autoPublication:{status:'active',scope:'future_source_grounded_text_publication',consentedAt:'2026-10-08T00:00:00Z'}}}}));
   const source={sourceId:id,senderAuthenticated:true,clubMemberAuthenticated:true,externalContributionAtReceipt:false,aiConsentActive:true,autoConsentAtReceipt:true,attachmentManifest:{items:[]},source:{sender,subject:'Register of Remarks',excerpt:'My quote: "Synthetic diagnostic only. Not club history."',receivedAt:'2026-10-09T00:00:00Z'}};
   const raw={category:'quotation',title:'Register of Remarks',summary:'Synthetic diagnostic only.',eventDate:'',quoteVerbatim:'Synthetic diagnostic only. Not club history.',recipe:{drinkIngredients:[],syrupIngredients:[],steps:[]},riskFlags:[],interpretation:{intent:'direct_quote',speakerId:'self',evidenceField:'body'},imageSafety:{kind:'none',safeToPublish:true,altText:''}};
-  const responseText=JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(raw)}]}]});
+  const responseText=JSON.stringify(completedResponse(raw,model));
   folder.createFile('source-private.json',JSON.stringify(source));
-  folder.createFile('ai-attempt-private.json',JSON.stringify({model:core.MODEL,processingConsent:true,submittedText:context.annalsAiSourceText_(source),selectedNames:[]}));
+  folder.createFile('ai-attempt-private.json',JSON.stringify({model,processingConsent:true,submittedText:context.annalsAiSourceText_(source),selectedNames:[]}));
   folder.createFile('ai-outcome-private.json','{"state":"held","reason":"invalid_response"}');
-  folder.createFile('ai-response-private.json',JSON.stringify({httpStatus:200,model:core.MODEL,responseText}));
+  folder.createFile('ai-response-private.json',JSON.stringify({httpStatus:200,model,responseText}));
   return {...state,id,source};
 }
 test('captured no-image repair preserves original evidence and budget and makes no AI or dispatch call', () => {
@@ -1845,10 +1873,10 @@ test('one-shot private CoL assessment uses existing model, input/output bounds a
     if(url.includes('raw.githubusercontent'))return {getResponseCode:()=>200,getContentText:()=>rules};
     assert.equal(url,'https://api.openai.com/v1/responses');paid++;
     const request=JSON.parse(options.payload);
-    assert.equal(request.model,core.MODEL);assert.equal(request.store,false);assert.equal(request.max_output_tokens,4000);assert.equal(request.tools,undefined);
+    assert.equal(request.model,core.MODEL);assert.deepEqual(request.reasoning,{effort:'none'});assert.equal(request.store,false);assert.equal(request.max_output_tokens,4000);assert.equal(request.tools,undefined);
     assert.ok(request.input[0].content[0].text.length<=12000);
     assert.equal(JSON.parse(x.props.ANNALS_BUDGET_LEDGER).reservedCents,10);assert.ok(x.files.has('ai-attempt-private.json'));
-    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(assessment)}]}]})};
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(completedResponse(assessment))};
   };
   assert.equal(x.context.annalsPrepareRuleDraftCore_(id),true);
   const packet=JSON.parse(x.files.get('col-proposal-private.json').getBlob().getDataAsString());
@@ -2064,15 +2092,14 @@ test('the scheduled queue retains a rejected destination and only verifies a sep
       interpretation:{intent:'description',speakerId:'unknown',evidenceField:'body'},
       destinationPlan:{annals:true,integrations:[{destination:'history',target:'club_history',
         heading:'',cadence:'Weekly',field:'subject',span:'An unsupported proposal'}]}};
-    const responseText=JSON.stringify({status:'completed',output:[{
-      type:'message',content:[{type:'output_text',text:JSON.stringify(raw)}]
-    }]});
+    const model='gpt-4.1-mini-2025-04-14';
+    const responseText=JSON.stringify(completedResponse(raw,model));
     const put=(name,value)=>folder.createFile(name,JSON.stringify(value));
     files.get('source-private.json').setContent(JSON.stringify(source));
-    put('ai-attempt-private.json',{state:'attempt_reserved',model:core.MODEL,at:'2026-10-09T00:00:00Z',
+    put('ai-attempt-private.json',{state:'attempt_reserved',model,at:'2026-10-09T00:00:00Z',
       historyRequestSha256:'b'.repeat(64),destinationContext:{baseDigest:'c'.repeat(64)},
       imageInputCount:0,processingConsent:true,submittedText:context.annalsAiSafeSourceText_(source)});
-    put('ai-response-private.json',{model:core.MODEL,httpStatus:200,responseText,receivedAt:'2026-10-09T00:01:00Z'});
+    put('ai-response-private.json',{model,httpStatus:200,responseText,receivedAt:'2026-10-09T00:01:00Z'});
     put('ai-outcome-private.json',{state:'held',reason:'invalid_response'});
     put('draft-notice-private.json',{state:'sent',reason:'drafting_interrupted'});
     context.annalsOrdinaryPublicationAllowed_=()=>true;

@@ -883,7 +883,7 @@ function annalsRetainedDestinationFailure_(folder,id,source) {
   if (!outcome || outcome.reason!=='invalid_response'&&outcome.operation!=='validate_destination_plan' ||
       !annalsOrdinaryPublicationAllowed_(source)) return null;
   var attempt=annalsRead_(folder,'ai-attempt-private.json'), evidence=annalsRead_(folder,'ai-response-private.json');
-  if (!attempt || attempt.state!=='attempt_reserved' || attempt.model!==AnnalsProduction.MODEL ||
+  if (!attempt || attempt.state!=='attempt_reserved' || !AnnalsProduction.knownAttemptModel(attempt.model) ||
       attempt.processingConsent!==true || attempt.imageInputCount!==0 ||
       !attempt.destinationContext || !/^[a-f0-9]{64}$/.test(attempt.historyRequestSha256) ||
       attempt.submittedText!==annalsAiSafeSourceText_(source) || !evidence ||
@@ -893,7 +893,7 @@ function annalsRetainedDestinationFailure_(folder,id,source) {
       Date.parse(attempt.at)<Date.parse(source.source.receivedAt) ||
       Date.parse(evidence.receivedAt)<Date.parse(attempt.at) || Date.parse(evidence.receivedAt)>Date.now()) return null;
   var assessment;
-  try { assessment=AnnalsProduction.inspectDestinationResponse(JSON.parse(evidence.responseText),false); }
+  try { assessment=AnnalsProduction.inspectDestinationResponse(JSON.parse(evidence.responseText),false,attempt.model); }
   catch (ignored) { return null; } // A different draft failure is outside this recovery.
   return assessment.destinationError ? {assessment:assessment,attempt:attempt,evidence:evidence} : null;
 }
@@ -1457,15 +1457,16 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
     var historyContext=intakeLockHeld===true&&preparedHistoryContext&&source.sourceId===id&&
       annalsOrdinaryPublicationAllowed_(source)?preparedHistoryContext:null;
     var destinationContext=historyContext&&historyContext.destinationContext;
-    var requestBody=JSON.stringify(AnnalsProduction.request(text,images,historyContext&&historyContext.reference,
+    var request=AnnalsProduction.request(text,images,historyContext&&historyContext.reference,
       destinationContext&&destinationContext.observances.map(function(o){
         return {id:o.id,heading:o.heading,cadence:o.cadence};
-      }),historyContext&&historyContext.editorialReference));
+      }),historyContext&&historyContext.editorialReference);
+    var requestBody=JSON.stringify(request);
     var month = Utilities.formatDate(new Date(), 'America/Toronto', 'yyyy-MM');
     var ledger = AnnalsProduction.reserve(JSON.parse(p.getProperty('ANNALS_BUDGET_LEDGER') || 'null'), month);
     p.setProperty('ANNALS_BUDGET_LEDGER', JSON.stringify(ledger)); // before any network request
     var attempt={ state: 'attempt_reserved', reservedCents: 10,
-      at: new Date().toISOString(), owner: intakeLockHeld === true ? annalsServiceOwner_() : annalsOwner_(), model: AnnalsProduction.MODEL,
+      at: new Date().toISOString(), owner: intakeLockHeld === true ? annalsServiceOwner_() : annalsOwner_(), model: request.model,
       processingConsent: true, submittedText: text, selectedNames: selectedNames, imageInputCount: images.length };
     if(historyContext){
       attempt.historyContext={revision:historyContext.revision,chapterDigests:historyContext.chapterDigests,
@@ -1504,16 +1505,16 @@ function annalsPrepareDraftCore_(id, text, selectedNames, consent, intakeLockHel
       }
       var evidence={
         receivedAt: new Date().toISOString(), httpStatus: status,
-        model: AnnalsProduction.MODEL, responseText: responseText
+        model: attempt.model, responseText: responseText
       };
       try {
         var returned=JSON.parse(responseText);
         if (destinationContext) {
-          var assessment=AnnalsProduction.inspectDestinationResponse(returned,images.length>0);
+          var assessment=AnnalsProduction.inspectDestinationResponse(returned,images.length>0,attempt.model);
           destinationError=assessment.destinationError;
           if (destinationError) evidence.destinationValidation={operation:'validate_destination_plan',reason:destinationError};
           candidate=assessment.draft;
-        } else candidate=AnnalsProduction.response(returned,images.length>0);
+        } else candidate=AnnalsProduction.response(returned,images.length>0,false,attempt.model);
       }
       catch(ignored) { /* Archive the exact response before reporting the hold. */ }
       if(candidate&&candidate.historyNarrative){
@@ -2719,24 +2720,20 @@ function annalsRecoverCapturedTextDraft(nonce, id, confirmed) {
         !Number.isFinite(Date.parse(source.source.receivedAt)) ||
         !Number.isFinite(Date.parse(annalsProps_().getProperty('ANNALS_ACTIVATED_AT'))) ||
         Date.parse(source.source.receivedAt) < Date.parse(annalsProps_().getProperty('ANNALS_ACTIVATED_AT')) ||
-        !attempt || attempt.destinationContext || attempt.model !== AnnalsProduction.MODEL || attempt.processingConsent !== true ||
+        !attempt || attempt.destinationContext || !AnnalsProduction.knownAttemptModel(attempt.model) || attempt.processingConsent !== true ||
         !Array.isArray(attempt.selectedNames) || attempt.selectedNames.length ||
         attempt.imageInputCount !== undefined && attempt.imageInputCount !== 0 ||
         attempt.submittedText !== annalsAiSourceText_(source) || !outcome || outcome.reason !== 'invalid_response' ||
-        !evidence || evidence.httpStatus !== 200 || evidence.model !== AnnalsProduction.MODEL ||
+        !evidence || evidence.httpStatus !== 200 || evidence.model !== attempt.model ||
         typeof evidence.responseText !== 'string' || evidence.responseText.length > 100000 ||
         annalsFile_(folder, 'quarantine-private.json') || annalsFile_(folder, 'draft-private.json') ||
         annalsFile_(folder, 'approval-private.json') || annalsFile_(folder, 'publication-dispatch-private.json') ||
         annalsFile_(folder, 'auto-decision-private.json') || annalsFile_(folder, 'captured-response-recovery-private.json'))
       throw new Error('Captured response is not eligible for private text-only repair');
-    var response = JSON.parse(evidence.responseText), output = response.output;
-    if (response.status !== 'completed' || !Array.isArray(output) || output.length !== 1 ||
-        output[0].type !== 'message' || !Array.isArray(output[0].content) || output[0].content.length !== 1 ||
-        output[0].content[0].type !== 'output_text') throw new Error('Exact completed response required');
-    var raw = JSON.parse(output[0].content[0].text);
+    var raw = AnnalsProduction.responseOutput(JSON.parse(evidence.responseText),undefined,attempt.model);
     if (!raw.imageSafety || raw.imageSafety.kind !== 'none' || raw.imageSafety.safeToPublish !== true)
       throw new Error('Only the diagnosed text-only no-image flag can be repaired');
-    var candidate = AnnalsProduction.response(response, false);
+    var candidate = AnnalsProduction.candidate(raw, false);
     var permission = candidate.category === 'quotation' ? annalsQuoteSpeakerPermission_(source, candidate) : null;
     if (!AnnalsAuto.propose(source, candidate, id, permission).eligible)
       throw new Error('Exact source-grounding and current consent checks must pass before repair');

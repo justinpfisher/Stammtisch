@@ -40,10 +40,10 @@ function annalsPrepareRuleDraftCore_(id){
     snapshot={text:rules,sha256:annalsHash_(rules),capturedAt:new Date().toISOString()};
     annalsWriteOnce_(f,'col-official-rules-snapshot-private.json',snapshot);
   }
-  var request=AnnalsGovernance.request(annalsAiSourceText_(source),snapshot.text,AnnalsProduction.MODEL);
+  var request=AnnalsGovernance.request(annalsAiSourceText_(source),snapshot.text,AnnalsProduction.modelOptions());
   var ledger=AnnalsProduction.reserve(JSON.parse(p.getProperty('ANNALS_BUDGET_LEDGER')||'null'),Utilities.formatDate(new Date(),'America/Toronto','yyyy-MM'));
   p.setProperty('ANNALS_BUDGET_LEDGER',JSON.stringify(ledger));
-  annalsWriteOnce_(f,'ai-attempt-private.json',{state:'attempt_reserved',reservedCents:10,at:new Date().toISOString(),model:AnnalsProduction.MODEL,purpose:'private_col_proposal'});
+  annalsWriteOnce_(f,'ai-attempt-private.json',{state:'attempt_reserved',reservedCents:10,at:new Date().toISOString(),model:request.model,purpose:'private_col_proposal'});
   var response;
   try{response=UrlFetchApp.fetch('https://api.openai.com/v1/responses',{method:'post',contentType:'application/json',headers:{Authorization:'Bearer '+p.getProperty('ANNALS_OPENAI_API_KEY')},payload:JSON.stringify(request),muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true});}
   catch(ignored){annalsRecordAttemptOutcome_(f,'provider_result_unknown',0);return false;}
@@ -54,9 +54,9 @@ function annalsPrepareRuleDraftCore_(id){
     text=response.getContentText();
   }catch(ignored){annalsRecordAttemptOutcome_(f,'provider_result_unknown',0);return false;}
   if(typeof text!=='string'||text.length>100000){annalsRecordAttemptOutcome_(f,'invalid_response',200);return false;}
-  annalsWriteOnce_(f,'ai-response-private.json',{responseText:text,httpStatus:200,purpose:'private_col_proposal'});
+  annalsWriteOnce_(f,'ai-response-private.json',{responseText:text,httpStatus:200,model:request.model,purpose:'private_col_proposal'});
   try{
-    var assessment=AnnalsGovernance.response(JSON.parse(text));
+    var assessment=AnnalsGovernance.response(JSON.parse(text),request.model);
     var packet=AnnalsGovernance.packet(source,snapshot.text,assessment.heading,assessment.replacement,assessment.recommendation);
     ['scores','selections','awards','drafting','annualRollover','notifications'].forEach(function(k){packet.effects[k]=assessment[k];});
     packet.unresolved.push(assessment.effectiveDate,assessment.contradictions);

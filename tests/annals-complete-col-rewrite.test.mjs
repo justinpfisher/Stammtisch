@@ -7,6 +7,7 @@ import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
 const Pilot=require('../scripts/annals/PilotCore.js');
 const contract=require('../scripts/annals/RulesCore.js');
+const Production=require('../scripts/annals/ProductionCore.js');
 const rulesSource=readFileSync(new URL('../scripts/annals/RulesProduction.gs',import.meta.url),'utf8');
 const original={sourceId:'a'.repeat(64),from:'fictional.member@example.test',
   subject:'Celebration of Life Pool rules',receivedAt:'2026-10-18T17:00:00Z',
@@ -34,7 +35,7 @@ test('oversize rules sources remain explicitly held rather than silently clipped
 });
 test('large complete rules email and complete baseline fit the one-shot bounded interpretation request',()=>{
   const ctx=vm.createContext({
-    AnnalsRules:contract,AnnalsProduction:{MODEL:'fictional-test-model'},
+    AnnalsRules:contract,AnnalsProduction:Production,
     annalsAiSourceText_:s=>'EMAIL SUBJECT:\n'+s.source.subject+'\nEMAIL BODY:\n'+s.source.excerpt
   });
   vm.runInContext(rulesSource,ctx);
@@ -61,7 +62,7 @@ test('large complete rules email and complete baseline fit the one-shot bounded 
 });
 test('very large source-plus-baseline stays held before any provider reservation',()=>{
   const ctx=vm.createContext({
-    AnnalsRules:contract,AnnalsProduction:{MODEL:'fictional-test-model'},
+    AnnalsRules:contract,AnnalsProduction:Production,
     annalsAiSourceText_:s=>s.source.subject+'\n'+s.source.excerpt
   });
   vm.runInContext(rulesSource,ctx);
