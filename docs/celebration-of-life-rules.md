@@ -167,3 +167,23 @@ The permanent [CoL Rules Revision Register](../col-revisions.html) establishes a
 dated baseline and records sanitised revisions, exact before/after wording,
 status events, corrections and reversals. Original requests and authentication
 remain private. No earlier amendment chronology is inferred. The original October automation-activation statement is historical; see [current state](current-state.md) for the already qualified private installation and what remains to activate.
+
+
+## December 18 additions
+
+The [official rulebook](../celebration.html#official-rules) preserves both authored sections verbatim.
+The example within DROUGHT does not set the operating threshold. Use the verified preceding
+competition window and the Club's decision on how to count an interval that reached Renewal without
+a closing passing. Count complete Toronto calendar dates between passings. A verified instant
+determines its Toronto date; an announcement timestamp does not establish the actual death time.
+
+The first qualifying no-death day earns one point. A closing Blue or Brown Diamond doubles the
+bonus, which is recorded alongside the existing base allocation. A season change starts the new
+count at zero. Use the same prior-window calculation during the existing guarded January
+transition. Neither a historical adjustment nor a member-passing award creates a celebrity push.
+A same-day closing order or shared owner lacking evidence holds only the disputed bonus.
+
+An authenticated member passing on the Club record awards their age and permanently ends annual
+redrafting. The monitor preserves the roster apart from established celebrity passings. Past draft
+and score records remain available. The member's allocation is marked for next of kin; recipient
+identities and arrangements remain private.

@@ -212,7 +212,7 @@ export function buildNumericPayload({baseline,clubState,websiteResults=null,even
     assert(draft,'Draft state required for draft actions');
     let state=structuredClone(draft);
     for(const event of draftActions){assert(event.action.memberId===event.memberId&&event.expectedDraftDigest===sha256(state),
-      'Draft action attribution or state base mismatch');state=applyDraftAction(state,{...event.action,id:event.eventId});}
+      'Draft action attribution or state base mismatch');state=applyDraftAction(state,{...event.action,id:event.eventId},clubState);}
     draft=state;
   }
   return {schemaVersion:1,kind:'col-numeric-release-payload-v1',implementationCommit,behaviorDigest,sourceDigest,

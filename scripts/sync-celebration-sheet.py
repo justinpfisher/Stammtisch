@@ -317,6 +317,9 @@ def postyear_changes_only_new_deaths(existing, proposed, corrections):
                 kept.append(pick)
         member["picks"] = kept
         member["score"] = sum(p["points"] for p in kept if p.get("counted"))
+    # Restore the corresponding additive award projection after stripping
+    # genuinely new events from the candidate for this comparison.
+    stripped = authority.apply_awarded_points(stripped, corrections)
     return public_material(stripped) == public_material(expected)
 
 def prepare(workbook, existing, confirmations, checked_at, allow_research=True, corrections=None, researcher=None):
@@ -337,6 +340,7 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
     if candidate["asOf"] > datetime.now(timezone.utc).date().isoformat():
         # Sheets may use Eastern Time. A future date, however, is never acceptable.
         raise ValueError("Spreadsheet snapshot date is in the future")
+    authority.check_frozen_roster(existing, candidate, corrections)
     # Do not silently erase a public club commemoration through a cell
     # deletion, formula error, or mistaken paste. Corrections of established
     # deaths need reviewed action rather than automatic "resurrection".
@@ -447,6 +451,9 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
     # Always reapply committed GitHub corrections, so later routine Sheet
     # imports cannot restore an older point allocation or leaderboard total.
     candidate = authority.apply_awarded_points(candidate, corrections)
+    current_awards = {award["id"]: award for award in candidate.get("ruleAwards", [])}
+    if any(current_awards.get(award["id"]) != award for award in existing.get("ruleAwards", [])):
+        raise ValueError("An existing Club rule award requires a reviewed correction")
     # The Sheet's display date can enter January while the adopted scoring
     # season remains open until the third Friday at 8 p.m. Keep that ordinary
     # scoring path, but admit only independently checked death-row changes
@@ -512,6 +519,8 @@ def failure_code(exc):
         ("The sheet conflicts with a verified date of passing", "confirmed_sheet_date_conflict"),
         ("Post-year scoring boundary requires qualified transition", "season_boundary_review"),
         ("New pool season requires review", "season_review"),
+        ("Annual redraft ended", "roster_frozen_after_member_passing"),
+        ("An existing Club rule award", "prior_rule_award_needs_correction"),
         ("Spreadsheet snapshot date regressed or is missing", "snapshot_date_regressed"),
         ("Spreadsheet snapshot date is in the future", "future_snapshot_date"),
     )

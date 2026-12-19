@@ -128,6 +128,8 @@ def event_notifications(before, after, seen, not_before, confirmations=()):
     if not before or before.get("year") != after.get("year"):
         raise RuntimeError("Missing baseline or changed season; review required")
     prior = groups(before)
+    additive = sync.authority.award_points(after)
+    drought = {a["pickId"]: a for a in after.get("ruleAwards", []) if a["kind"] == "drought"}
     events = []
     for key, entries in groups(after).items():
         if key in seen or key not in prior:
@@ -171,7 +173,8 @@ def event_notifications(before, after, seen, not_before, confirmations=()):
                     valid = False
                     break
                 continue
-            if sum(p["points"] for p in member["picks"] if p.get("counted")) != member["score"]:
+            if (sum(p["points"] for p in member["picks"] if p.get("counted"))
+                    + additive.get(member["id"], 0) != member["score"]):
                 valid = False
                 break
             born, died = dt.date.fromisoformat(pick["born"]), dt.date.fromisoformat(death)
@@ -184,6 +187,12 @@ def event_notifications(before, after, seen, not_before, confirmations=()):
             recipients.setdefault(member["id"], {"name": member["name"], "points": 0})["points"] += points
         if not valid or not recipients:
             continue
+        # A valid Drought adjustment is supplemental to this exact counted
+        # passing, never an independent notification identity.
+        for member, pick in entries:
+            bonus = drought.get(pick["id"])
+            if bonus and bonus["memberId"] == member["id"] and bonus["name"] == pick["name"]:
+                recipients.setdefault(member["id"], {"name": member["name"], "points": 0})["points"] += bonus["points"]
         person = entries[0][1]
         allocations = sorted(recipients.values(), key=lambda r: r["name"])
         signed = lambda value: format(value, "+g")

@@ -76,6 +76,25 @@ export function correctedCompetitionYear(event, clubState) {
 // Apply explicitly GitHub-recorded historical points corrections at display
 // time, after a Sheet input import. Never edit the signed imported source or
 // create a death event; attribution and earlier values remain in Git history.
+export function ruleAwardPoints(data) {
+  const byMember = new Map(), seen = new Set();
+  const awards = data.ruleAwards ?? [];
+  if (!Array.isArray(awards) || awards.length > 310) throw new Error('Invalid Club rule awards');
+  for (const award of awards) {
+    if (!award || !members.has(award.memberId) || !['drought','member_passing'].includes(award.kind) ||
+        typeof award.id !== 'string' || seen.has(award.id) ||
+        !Number.isInteger(award.points) || award.points < 1 || award.points > 732)
+      throw new Error('Invalid or duplicate Club rule award');
+    seen.add(award.id);
+    byMember.set(award.memberId, (byMember.get(award.memberId) ?? 0) + award.points);
+  }
+  return byMember;
+}
+
+export function annualRedraftEnded(clubState, asOf = null) {
+  return Boolean(clubState?.memberPassings?.some(event => asOf === null || event.diedOn <= asOf));
+}
+
 export function applyPointsCorrections(data, clubState) {
   const changes=clubState?.pointsCorrections?.filter(c=>c.seasonYear===data.year) ?? [];
   if (!changes.length) return data;
@@ -93,7 +112,7 @@ export function applyPointsCorrections(data, clubState) {
     const scored=member.picks.filter(p=>p.counted);
     if (scored.some(p=>!Number.isFinite(p.points)))
       throw new Error('Corrected standing contains invalid points');
-    member.score=scored.reduce((total,p)=>total+p.points,0);
+    member.score=scored.reduce((total,p)=>total+p.points,0)+(ruleAwardPoints(data).get(member.id)??0);
   }
   return result;
 }
@@ -113,7 +132,7 @@ export function isJettisonEligible(pick, memberId, asOf, clubState = null) {
 }
 
 export function readClubState(raw) {
-  if (!sameKeys(raw, ['schemaVersion','yearHandover','birthdayBuffet','seasonCorrections','pointsCorrections','protectionPlacements','draftActions']) ||
+  if (!sameKeys(raw, ['schemaVersion','yearHandover','birthdayBuffet','seasonCorrections','pointsCorrections','protectionPlacements','draftActions','memberPassings','droughtSeasons']) ||
       raw.schemaVersion !== 1) throw new Error('Unsupported Club register');
   const h=raw.yearHandover, b=raw.birthdayBuffet;
   if (!sameKeys(h,['month','week','weekday','localTime','timeZone']) ||
@@ -124,6 +143,15 @@ export function readClubState(raw) {
       !Array.isArray(raw.seasonCorrections) || !Array.isArray(raw.pointsCorrections) || !Array.isArray(raw.protectionPlacements) || !Array.isArray(raw.draftActions) ||
       b.corrections.length>200 || raw.seasonCorrections.length>200 || raw.pointsCorrections.length>200 || raw.protectionPlacements.length>300 || raw.draftActions.length>500)
     throw new Error('Invalid Club register lists');
+  const passings=raw.memberPassings??[], deceased=new Set();
+  if(!Array.isArray(passings)||passings.length>members.size)throw new Error('Invalid member passing register');
+  for(const record of passings) {
+    if(!sameKeys(record,['memberId','diedOn','age','diedAt'])||!members.has(record.memberId)||
+      deceased.has(record.memberId)||!validDate(record.diedOn)||!Number.isInteger(record.age)||
+      record.age<18||record.age>130||record.diedAt!==undefined&&(!validTimestamp(record.diedAt)||
+      record.diedAt.slice(0,10)!==record.diedOn))throw new Error('Invalid or duplicate member passing record');
+    deceased.add(record.memberId);
+  }
   const corrected = new Set(), placed = new Set();
   for (const c of b.corrections) {
     if (!sameKeys(c,['name','born','reportedOn']) || !validName(c.name) ||

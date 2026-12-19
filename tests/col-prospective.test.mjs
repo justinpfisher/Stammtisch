@@ -270,3 +270,11 @@ test('same-date Steals without verified chronological order stay held',()=>{
   const d=advance(advance(draft(m,{rights,held:[],devil:[]})));
   assert.throws(()=>act(d,'steal',{rightId:rights[0].id,memberId:'fish',personKey:k(m[2].picks[2])}),/Same-day/);
 });
+
+test('the first authenticated member passing closes new and unfinished redrafts',()=>{
+  const previous=draft(),state=club();
+  state.memberPassings=[{memberId:'matt',diedOn:'2026-12-20',age:87}];
+  assert.throws(()=>draft(undefined,undefined,{clubState:state}),/redraft ended/);
+  assert.throws(()=>applyDraftAction(previous,{id:'action-after-member-passing',stage:1,type:'advance'},state),/redraft ended/);
+  assert.equal(previous.stage,1);
+});
