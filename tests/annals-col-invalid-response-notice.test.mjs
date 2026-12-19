@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 
 const production = readFileSync(new URL('../scripts/annals/RulesProduction.gs',import.meta.url),'utf8');
+const responseCore = readFileSync(new URL('../scripts/annals/ProductionCore.js',import.meta.url),'utf8');
 const core = readFileSync(new URL('../scripts/annals/RulesCore.js',import.meta.url),'utf8');
 const messageId = 'a'.repeat(64);
 const address = 'fictional.member@example.test';
@@ -33,12 +34,13 @@ function fixture(ownerNoticeFails=false){
     ANNALS_BUDGET_LEDGER:JSON.stringify({reservedCents:0})};
   const written=new Map(),notices=[],outcomes=[],calls=[];
   const ctx=vm.createContext({Utilities:{formatDate:()=> '2026-10'}});
+  vm.runInContext(responseCore,ctx);
   vm.runInContext(core,ctx);
   vm.runInContext(production,ctx);
   Object.assign(ctx,{
     annalsProps_:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v;}}),
     annalsFolder_:()=>({}),annalsRoot_:()=>({}),
-    annalsRead_:(_,name)=>name==='source-private.json'?source:null,
+    annalsRead_:(_,name)=>name==='source-private.json'?source:written.get(name)||null,
     annalsRulesReady_:()=>true,annalsConsentActive_:()=>true,
     annalsStandingPublicationActive_:()=>true,
     annalsPublisherDispatchReady_:()=>true,
@@ -50,12 +52,16 @@ function fixture(ownerNoticeFails=false){
     },
     annalsRecordAttemptOutcome_:(_,reason,httpStatus)=>outcomes.push({reason,httpStatus}),
     annalsRuleNotice_:(_,to,kind,body)=>{
-      if(ownerNoticeFails&&kind==='invalid-response-owner')throw Error('fictional notification fault');
-      notices.push({to,kind,body});return true;
+      if(ownerNoticeFails&&kind==='invalid-response-owner'&&!written.has('fictional-notice-io-failed')){
+        written.set('fictional-notice-io-failed',true);throw Error('fictional failure before reservation');
+      }
+      const name='rules-'+kind+'-notice-private.json';
+      if(written.has(name))return false;
+      written.set(name,{state:'sent'});notices.push({to,kind,body});return true;
     },
     annalsAiSourceText_:s=>s.source.subject+'\n'+s.source.excerpt,
     annalsSpeakerIdentities_:()=>({[address]:'fish'}),
-    AnnalsProduction:{MODEL:'fictional-test-model',reserve:x=>x},
+    AnnalsProduction:{...ctx.AnnalsProduction,MODEL:'fictional-test-model',reserve:x=>x},
     UrlFetchApp:{fetch:url=>{
       calls.push(url);
       if(url.includes('col-rules-versions.json'))return{
@@ -76,13 +82,13 @@ test('unmapped AI prose is held without publication or a second provider attempt
   assert.equal(f.written.has('ai-response-private.json'),true);
   assert.equal(f.written.has('col-rule-request-private.json'),false);
   assert.deepEqual(f.notices.map(v=>v.kind),
-    ['received','outcome','invalid-response-owner']);
+    ['received','invalid-response-owner']);
   assert.equal(f.notices.at(-1).to,'owner@example.test');
   assert.doesNotMatch(f.notices.at(-1).body,/AI paraphrase absent|AI-generated fictional|fictional calculation/);
   assert.equal(f.calls.filter(url=>url.includes('/v1/responses')).length,1);
   assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
   assert.equal(f.calls.filter(url=>url.includes('/v1/responses')).length,1);
-  assert.equal(f.notices.length,3);
+  assert.equal(f.notices.length,2);
 });
 
 test('failed owner notification does not undo the one-shot CoL response hold',()=>{
@@ -93,6 +99,17 @@ test('failed owner notification does not undo the one-shot CoL response hold',()
   assert.equal(f.written.has('col-rule-request-private.json'),false);
   assert.deepEqual(f.outcomes,[{reason:'invalid_response',httpStatus:200}]);
   assert.equal(f.calls.filter(url=>url.includes('/v1/responses')).length,1);
+});
+
+test('a later natural scan recovers an unreserved owner notice once without replaying interpretation',()=>{
+  const f=fixture(true);
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.written.has('rules-invalid-response-owner-notice-private.json'),false);
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.written.get('rules-invalid-response-owner-notice-private.json').state,'sent');
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.calls.filter(url=>url.includes('/v1/responses')).length,1);
+  assert.deepEqual(f.notices.map(n=>n.kind),['received','invalid-response-owner']);
 });
 
 test('failed model mapping of a complete rule rewrite retains a verbatim source outline, not a release',()=>{
@@ -108,6 +125,79 @@ test('failed model mapping of a complete rule rewrite retains a verbatim source 
   assert.equal(f.calls.filter(url=>url.includes('/v1/responses')).length,1);
   assert.equal(f.written.get('col-source-outline-private.json').state,'awaiting_implementation');
   assert.equal(f.written.has('col-rule-request-private.json'),false);
-  assert.deepEqual(f.notices.map(n=>n.kind),['received','outcome','source-outline-owner']);
+  assert.deepEqual(f.notices.map(n=>n.kind),['received','source-outline-owner']);
   assert.deepEqual(f.outcomes,[{reason:'invalid_response',httpStatus:200}]);
+});
+
+
+const addendum = {...source,source:{...source.source,
+  excerpt:'Hello committee!\n\nHere are two new additions to incorporate into the Celebration of Life\nrules. Thanks!\n\n--\n\nFIRST NEW RULE\n\nOne original\nsentence.\n\nSECOND NEW RULE\n\nAnother original provision.'}};
+
+test('explicit authored addenda enter implementation once without an AI call or duplicate acknowledgement',()=>{
+  const f=fixture(),read=f.ctx.annalsRead_;
+  f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?addendum:read(folder,name);
+  f.written.set('rules-ack-notice-private.json',{state:'sent'});
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  const outline=f.written.get('col-source-outline-private.json');
+  assert.deepEqual(Array.from(outline.sections,s=>s.text),
+    ['FIRST NEW RULE\n\nOne original\nsentence.','SECOND NEW RULE\n\nAnother original provision.']);
+  assert.equal(f.written.get('col-rule-outcome-private.json').code,'RULE_ADDENDUM');
+  assert.equal(f.calls.filter(url=>url.includes('/v1/responses')).length,0);
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.deepEqual(f.notices.map(n=>n.kind),['source-outline-owner']);
+});
+
+test('older spent response with two false targets uses exact addenda, preserves the old exception and spends nothing',()=>{
+  const f=fixture(),read=f.ctx.annalsRead_;
+  f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?addendum:read(folder,name);
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2'});
+  f.written.set('col-base-version-private.json',base);
+  f.written.set('ai-outcome-private.json',{reason:'invalid_response'});
+  f.written.set('rules-invalid-response-owner-notice-private.json',{state:'sent'});
+  const invalid={...assessment,requestExcerpt:'Fictional CoL update',
+    changes:[{...assessment.changes[0],sourceExcerpt:'One original sentence.'},
+      {...assessment.changes[0],sourceExcerpt:'Another original provision.'}]};
+  delete invalid.changes[0].before;
+  delete invalid.changes[1].before;
+  f.written.set('ai-response-private.json',{purpose:'col_rule_request_v2',httpStatus:200,responseText:JSON.stringify({
+    ...response,output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(invalid)}]}]})});
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.written.get('col-rule-outcome-private.json').code,'RULE_DUPLICATE_TARGET');
+  assert.equal(f.written.get('col-source-outline-private.json').state,'awaiting_implementation');
+  assert.equal(f.written.get('ai-outcome-private.json').reason,'invalid_response');
+  assert.equal(f.written.has('col-rule-request-private.json'),false);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(f.notices,[]);
+});
+
+test('a saved ordinary response recovers exact wrapped source and canonical before without another request',()=>{
+  const f=fixture(),read=f.ctx.annalsRead_;
+  const wrapped={...source,source:{...source.source,excerpt:'Please update the fictional total to\nexactly four points.'}};
+  f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?wrapped:read(folder,name);
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2'});
+  f.written.set('col-base-version-private.json',base);
+  const fixed={...assessment,requestExcerpt:'Please update the fictional total to exactly four points.',
+    changes:[{provision:'POINTS',after:'The fictional total is four points.',
+      sourceExcerpt:'the fictional total to exactly four points.'}]};
+  f.written.set('ai-response-private.json',{purpose:'col_rule_request_v2',httpStatus:200,responseText:JSON.stringify({
+    ...response,output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(fixed)}]}]})});
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),true);
+  const r=f.written.get('col-rule-request-private.json');
+  assert.equal(r.changes[0].before,base.provisions.POINTS);
+  assert.equal(r.changes[0].after,'## POINTS\n\nThe fictional total is four points.');
+  assert.equal(r.changes[0].sourceExcerpt,'the fictional total to\nexactly four points.');
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(f.notices.map(n=>n.kind),['engineering-needed']);
+});
+
+test('the request contract supplies exact catalog keys and reserves comparison to the server',()=>{
+  const f=fixture(),schema=f.ctx.annalsRuleRequest_(source,base).text.format.schema;
+  const child=schema.properties.changes.items;
+  assert.deepEqual(Array.from(child.required),['provision','after','sourceExcerpt']);
+  assert.deepEqual(Array.from(child.properties.provision.enum),['POINTS']);
+  assert.equal(schema.properties.explanation.maxLength,1000);
+  assert.equal(child.properties.sourceExcerpt.maxLength,2000);
+  assert.equal(f.ctx.AnnalsRules.additionsOutline(
+    {...f.ctx.annalsRuleSourceFacts_(addendum),senderAuthenticated:false},base,'col-fictional'),null);
 });

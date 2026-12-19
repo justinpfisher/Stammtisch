@@ -142,7 +142,7 @@ test('oversize combined interpretation request is visible but never charged or p
       subject:'CoL rules',excerpt:'invented '.repeat(1100),
       receivedAt:'2026-10-18T17:00:00Z',
       sourceTruncated:false,subjectTruncated:false,excerptTruncated:false}};
-  const base={provisions:{POINTS:'p'.repeat(6000)}};
+  const base={provisions:{POINTS:'p'.repeat(44000)}};
   const props={
     ANNALS_RULES_ACCEPT_FROM:'2026-10-15T00:00:00Z',
     ANNALS_AI_ENABLED:'true',
@@ -158,13 +158,15 @@ test('oversize combined interpretation request is visible but never charged or p
     annalsStandingPublicationActive_:()=>true,annalsPublisherDispatchReady_:()=>true,
     annalsFile_:()=>null,annalsStagedRulesReady_:()=>false,
     annalsAiSourceText_:s=>s.source.subject+'\n'+s.source.excerpt,
-    AnnalsRules:{select:()=>base},
+    AnnalsRules:{select:()=>base,additionsOutline:()=>null,responseSchema:()=>({})},
+    annalsSpeakerIdentities_:()=>({'fictional@example.test':'fish'}),
+    annalsWriteOnce_:()=>{},
     UrlFetchApp:{fetch:()=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify({versions:[base]})})},
     annalsRuleNotice_:(_,to,kind,body)=>{notices.push({to,kind,body});return true;}
   });
   assert.equal(ctx.annalsProcessRuleRequest_('b'.repeat(64)),false);
-  assert.equal(notices.some(n=>n.kind==='input-bound-held'),true);
-  assert.equal(notices.some(n=>n.kind==='input-bound-owner'),true);
+  assert.equal(notices.some(n=>n.to===source.source.sender&&n.kind!=='received'),false);
+  assert.equal(notices.some(n=>n.kind==='invalid-response-owner'&&n.body.includes('RULE_INPUT_BOUND')),true);
 });
 
 

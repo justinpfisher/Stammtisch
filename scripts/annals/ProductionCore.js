@@ -377,7 +377,7 @@ var AnnalsProduction = (function () {
     }
   }
   return Object.freeze({ MODEL: MODEL, HISTORY_REFERENCE_LIMIT: HISTORY_REFERENCE_LIMIT, PORTRAITS: PORTRAITS, portraitMap: portraitMap, candidate: candidate, publicEntry: publicEntry, consents: consents,
-    serial: serial, reserve: reserve, owner: owner, request: request, response: response,
+    serial: serial, reserve: reserve, owner: owner, request: request, response: response, responseOutput: responseOutput,
     inspectDestinationResponse: inspectDestinationResponse, requiresEditorialDestination: requiresEditorialDestination });
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = AnnalsProduction;
