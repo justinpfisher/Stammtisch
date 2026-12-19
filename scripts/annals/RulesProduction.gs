@@ -181,7 +181,7 @@ function annalsRecoverRuleInterpretation_(folder,id,source){
 function annalsUseRuleResponse_(folder,id,source,base,text,releaseAvailable){
   var facts=annalsRuleSourceFacts_(source),revisionId='col-'+id.slice(0,24),result,code='RULE_PROVIDER_PAYLOAD';
   try{
-    var assessment=AnnalsProduction.responseOutput(JSON.parse(text));
+    var assessment=AnnalsProduction.responseOutput(JSON.parse(text),100000);
     code='RULE_VALIDATION';
     result=AnnalsRules.intake(facts,AnnalsRules.normalizeAssessment(facts,assessment,base),base,revisionId);
   }catch(error){

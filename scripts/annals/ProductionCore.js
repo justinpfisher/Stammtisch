@@ -343,7 +343,8 @@ var AnnalsProduction = (function () {
         .concat([{ role: 'user', content: content }]),
       text: { format: { type: 'json_schema', name: 'annals_private_draft', strict: true, schema: schema(historyEnabled,destinationsEnabled) } } };
   }
-  function responseOutput(value) {
+  function responseOutput(value, maxTextChars) {
+    var limit = maxTextChars === 100000 ? maxTextChars : 30000;
     if (!value || value.status !== 'completed' || !Array.isArray(value.output)) throw new Error('Incomplete AI response');
     var outputs = [];
     value.output.forEach(function (item) {
@@ -353,7 +354,7 @@ var AnnalsProduction = (function () {
         outputs.push(part.text);
       });
     });
-    if (outputs.length !== 1 || typeof outputs[0] !== 'string' || outputs[0].length > 30000) throw new Error('Invalid AI output');
+    if (outputs.length !== 1 || typeof outputs[0] !== 'string' || outputs[0].length > limit) throw new Error('Invalid AI output');
     return JSON.parse(outputs[0]);
   }
   function response(value, imageInputPresent, destinationsEnabled) {

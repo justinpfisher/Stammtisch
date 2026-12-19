@@ -211,3 +211,13 @@ test('a saved valid request whose owner handoff was interrupted resumes without 
   assert.deepEqual(f.calls,[]);
   assert.deepEqual(f.notices.map(n=>n.kind),['engineering-needed']);
 });
+
+
+test('large bounded CoL responses reuse the parser without expanding the normal Annals ceiling',()=>{
+  const f=fixture(),large={data:'v'.repeat(32000)};
+  const raw={status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(large)}]}]};
+  assert.throws(()=>f.ctx.AnnalsProduction.responseOutput(raw),/Invalid AI output/);
+  assert.equal(f.ctx.AnnalsProduction.responseOutput(raw,100000).data.length,32000);
+  raw.output[0].content[0].text=JSON.stringify({data:'v'.repeat(100001)});
+  assert.throws(()=>f.ctx.AnnalsProduction.responseOutput(raw,100000),/Invalid AI output/);
+});
