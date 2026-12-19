@@ -1202,7 +1202,11 @@ function annalsReviewStatus_(folder, source, approval) {
       return 'CoL amendment — '+request.state.replace(/_/g,' ');
     }
     if(source.source.sourceTruncated||source.source.subjectTruncated||source.source.excerptTruncated)return 'CoL original retained — length held';
-    return source.senderAuthenticated===true?'CoL submission — interpretation pending':'CoL submission — sender authentication unverified';
+    if(source.senderAuthenticated!==true)return 'CoL submission — sender authentication unverified';
+    var outcome=annalsRead_(folder,'col-rule-outcome-private.json');
+    if(outcome&&outcome.state==='awaiting_implementation')return 'CoL submission — source outline retained for owner implementation';
+    if(outcome&&outcome.state==='owner_recovery_required')return 'CoL submission — interpretation held for owner recovery';
+    return 'CoL submission — interpretation pending';
   }
   if (annalsFile_(folder, 'auto-live-verification-private.json')) return 'Verified live';
   if (approval && approval.publicationState === 'dispatch_accepted') return 'Dispatched — awaiting live verification';

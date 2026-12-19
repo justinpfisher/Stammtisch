@@ -366,3 +366,88 @@ test('private text correction preserves the canonical gallery and dates, marks c
   files.delete('correction-review-private.json');assert.throws(()=>c.annalsSaveCorrection('owner','fictional',{...edited,photos:[{...old.photos[0],sha256:'b'.repeat(64)}]}),/replacement/);
   assert.throws(()=>c.annalsSaveCorrection('owner','fictional',old),/must change/);c.annalsStandingGalleryCorrectionAllowed_=()=>false;assert.throws(()=>c.annalsSaveCorrection('owner','fictional',edited),/rights/);
 });
+
+test('owner desk distinguishes retained authenticated rule outcomes without exposing diagnostics',()=>{
+  const c=vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../scripts/annals/Production.gs',import.meta.url),'utf8'),c);
+  const values=new Map();
+  Object.assign(c,{AnnalsAuto:{protectedRoute:()=> 'col_proposal'},annalsFile_:()=>null,
+    annalsRead_:(_folder,name)=>values.get(name)||null});
+  const source={senderAuthenticated:true,source:{subject:'Fictional rule',excerpt:'Fictional text'}};
+  values.set('col-rule-outcome-private.json',{state:'awaiting_implementation',code:'FICTIONAL_PRIVATE_DETAIL'});
+  assert.match(c.annalsReviewStatus_({},source,null),/source outline retained for owner implementation/);
+  values.set('col-rule-outcome-private.json',{state:'owner_recovery_required',code:'FICTIONAL_PRIVATE_DETAIL'});
+  assert.match(c.annalsReviewStatus_({},source,null),/interpretation held for owner recovery/);
+  assert.doesNotMatch(c.annalsReviewStatus_({},source,null),/FICTIONAL_PRIVATE_DETAIL/);
+  values.set('col-rule-request-private.json',{state:'active'});
+  assert.match(c.annalsReviewStatus_({},source,null),/verified operative/);
+});
+
+test('a verified staged release resumes its unreserved notice after the root moves, without replaying an uncertain send',()=>{
+  const h=ruleHarness(),id='b'.repeat(64),revisionId='col-'+id.slice(0,24),
+    member='fictional@example.test',publishedAt='2026-10-15T12:01:00Z';
+  const pending={kind:'v3',phase:'seal',state:'accepted',revisionId,sourceId:id};
+  const operation={candidateDigest:'a'.repeat(64),confirmation:{snapshotDigest:'c'.repeat(64)}};
+  const view={observedAt:'2026-10-15T12:00:00Z'};
+  const source={sourceId:id,rulesAuthorityVersion:2,rulesActivationEligible:true,senderAuthenticated:true,
+    aiConsentActive:true,source:{sender:member,receivedAt:'2026-10-15T11:55:00Z'}};
+  const noticeName='rules-v3-verified-notice-private.json';
+  const receiptName='col-v3-live-private.json';
+  const requestName='col-rule-request-private.json';
+  let canSend=true;
+  Object.assign(h.c,{annalsRuleDigest_:value=>createHash('sha256').update(JSON.stringify(value)).digest('hex'),
+    annalsConsentActive_:()=>canSend,annalsStandingPublicationActive_:()=>true,
+    annalsHistoricOldestSource_:()=>false,annalsRuleExecutionReady_:()=>false});
+  h.put(h.folder,'source-private.json',source);
+  h.put(h.folder,requestName,{id:revisionId,state:'awaiting_implementation'});
+  h.put(h.root,'col-release-pending-private.json',pending);
+  const save=h.c.annalsSavePrivate_;
+  h.c.annalsSavePrivate_=(folder,name,value)=>{
+    if(name===requestName)throw Error('Interrupted private item save');
+    save(folder,name,value);
+  };
+  const finish=()=>h.c.annalsFinishVerifiedStagedRule_(id,clone(pending),{
+    folder:h.folder,source,request:clone(h.get(h.folder,requestName))
+  },operation,view,publishedAt);
+  assert.throws(finish,/Interrupted private item save/);
+  const firstProof=clone(h.get(h.folder,receiptName));
+  assert.equal(h.get(h.root,'col-release-pending-private.json').state,'accepted');
+  assert.equal(h.sent.length,0);
+  h.c.annalsSavePrivate_=save;
+  const write=h.c.annalsWriteOnce_;
+  h.c.annalsWriteOnce_=(folder,name,value)=>{
+    if(name===noticeName)throw Error('Interrupted before notice reservation');
+    write(folder,name,value);
+  };
+  assert.throws(finish,/Interrupted before notice reservation/);
+  assert.deepEqual(h.get(h.folder,receiptName),firstProof);
+  assert.equal(h.get(h.folder,requestName).state,'active');
+  assert.equal(h.get(h.root,'col-release-pending-private.json').state,'verified_live');
+  assert.equal(h.get(h.folder,noticeName),null);
+  h.c.annalsWriteOnce_=write;
+  h.put(h.root,'col-release-pending-private.json',{kind:'v3',state:'accepted',sourceId:'c'.repeat(64)});
+  h.put(h.folder,receiptName,{...firstProof,sourceId:'c'.repeat(64)});
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'proof for another item is ineligible');
+  h.put(h.folder,receiptName,{...firstProof,completionNotice:undefined});
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'old witness cannot start new mail');
+  h.put(h.folder,receiptName,firstProof);
+  h.put(h.folder,'source-private.json',{...source,source:{...source.source,sender:'unrelated@example.test'}});
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'changed source cannot send to another recipient');
+  h.put(h.folder,'source-private.json',source);
+  const activeRequest=clone(h.get(h.folder,requestName));
+  h.put(h.folder,requestName,{...activeRequest,member:'fictional-unrelated-member'});
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'changed request cannot use the old receipt');
+  h.put(h.folder,requestName,activeRequest);
+  canSend=false;
+  assert.throws(()=>h.c.annalsScheduledRuleCheck_(id),/Current authenticated private request and permissions required/);
+  assert.equal(h.sent.length,0);
+  canSend=true;
+  h.c.GmailApp.sendEmail=(...args)=>{h.sent.push(args);throw Error('Unknown mail result');};
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false);
+  assert.equal(h.get(h.folder,noticeName).state,'unknown_no_retry');
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false);
+  assert.equal(h.sent.length,1);
+  assert.equal(h.sent[0][0],member);
+  assert.match(h.sent[0][2],new RegExp('version='+revisionId+'$'));
+  assert.equal(h.dispatches.length,0);
+});

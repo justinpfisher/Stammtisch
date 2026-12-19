@@ -231,3 +231,23 @@ test('a contrary subject keeps a verbatim addendum out of the operative implemen
   assert.equal(rules.additionsOutline({...facts,subject:'Annual draft — added rules'},
     base,'col-fictional').kind,'member-rule-additions-outline-v1');
 });
+
+test('an interrupted response leaves a complete replacement with the owner without another provider attempt',()=>{
+  const f=fixture(),read=f.ctx.annalsRead_;
+  const complete={...source,source:{...source.source,
+    excerpt:['Here are the complete updated rules.',
+      'CELEBRATION OF LIFE POOL','POINTS','An invented rule.',
+      'DIAMONDS','An invented protection.',
+      'WINNING','An invented annual term.'].join('\n')}};
+  f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?complete:read(folder,name);
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2'});
+  f.written.set('col-base-version-private.json',base);
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.written.get('col-source-outline-private.json').kind,'complete-member-rewrite-outline-v1');
+  assert.equal(f.written.get('col-rule-outcome-private.json').state,'awaiting_implementation');
+  assert.equal(f.written.get('col-rule-outcome-private.json').code,'RULE_RESPONSE_MISSING');
+  assert.deepEqual(f.notices.map(notice=>notice.kind),['source-outline-owner']);
+  assert.deepEqual(f.calls,[]);
+  assert.equal(f.written.has('col-rule-request-private.json'),false);
+});
