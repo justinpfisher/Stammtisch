@@ -51,3 +51,19 @@ test('Assembly shows the chosen public cottage listing without access secrets', 
   assert.match(assembly, /arrival instructions and access codes remain in the group chat/);
   assert.match(assembly, /The proceedings must now endeavour to keep pace/);
 });
+
+test('the Assembly page separates its 2027 roles from standing optional presentations', () => {
+  const html = readFileSync(new URL('../location.html', import.meta.url), 'utf8');
+  const plan = html.match(/<details id="assembly-plan" open>[\s\S]*?<\/details>/)?.[0] ?? '';
+  const customs = html.match(/<details id="assembly-traditions" open>[\s\S]*?<\/details>/)?.[0] ?? '';
+  for (const [meal, member] of [['Friday dinner', 'Matt'], ['Saturday breakfast', 'Ken'],
+    ['Saturday dinner', 'Marc'], ['Sunday breakfast', 'Jamie']]) {
+    assert.ok(plan.includes(`<strong>${meal}</strong> — ${member}`));
+  }
+  assert.match(plan, /Justin and Jerome are the sous-chefs/);
+  assert.match(plan, /Snack arrangements and the rules of the end-of-weekend leftovers game are still to be settled/);
+  assert.match(customs, /informal presentations/);
+  assert.match(customs, /a PowerPoint/);
+  assert.match(customs, /may volunteer a subject or simply enjoy the proceedings/);
+  assert.doesNotMatch(customs, /2027|sous-chefs|Saturday/);
+});
