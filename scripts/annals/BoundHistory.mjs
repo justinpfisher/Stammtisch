@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import Production from './ProductionCore.js';
 import HistoryNarrative from './HistoryNarrative.js';
 import History from './HistoryCore.js';
+import Display from './PublicDisplay.js';
 
 // Public, source-bound projection for Club History. The signed publisher owns additions.
 export const CHAPTER_IDS = Object.freeze(['origins', 'gatherings', 'assemblies', 'traditions']);
@@ -77,6 +78,14 @@ export function validateBoundHistory(value) {
         throw Error('Invalid Club Observance');
       ids.add(o.id);
       validatePassages(o.passages,true);
+      if(o.id.startsWith('observance-assembly-')){
+        const assembly=Display.assemblyTarget(o.id);
+        const standing=assembly&&['presentations','traditions'].includes(assembly.topic);
+        if(!assembly||standing!==(assembly.edition==='standing')||o.heading!==Display.assemblyTopics[assembly.topic]||
+          o.cadence!==(standing?'Standing Assembly tradition':assembly.edition+' Assembly')||
+          o.passages.length!==1||o.passages[0].sources.length!==1||o.passages[0].sources[0].kind!=='attested')
+          throw Error('Invalid Assembly section');
+      }
       if (o.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.portrait!==null)))
         throw Error('Club Observances do not carry contributor portraits');
     }

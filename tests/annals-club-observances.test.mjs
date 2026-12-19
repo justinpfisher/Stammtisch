@@ -187,3 +187,30 @@ test('the hosted signer rejects missing, substituted and unrelated source-only s
   unrelated.chapters[0].passages[0].text+=' A different claim.';
   assert.throws(()=>release(unrelated,[scope]),/change unrelated content/);
 });
+
+test('the Assembly relocation binds the exact proposal and keeps its share fragment without an Annals card',()=>{
+  const prior={...firstEdition(),revision:5,christischAnnalsRetired:true};
+  const item=History.assemblyProposal;
+  const document={...prior,revision:6,annalsRelocations:[item]};
+  assert.equal(apply(prior,eventFor(prior,document)),document);
+  const swapped={...document,annalsRelocations:[{...item,digest:'d'.repeat(64)}]};
+  assert.throws(()=>apply(prior,eventFor(prior,swapped)),/previously published Observance/);
+  // Public archived text is available here. Its existing digest stays pinned,
+  // while this offline renderer run uses a fictional approval key.
+  const publicArchive=JSON.parse(read('data/annals-approved.json'));
+  const entry=publicArchive.entries.find(row=>row.id===item.entryId);
+  assert.equal(contentDigest(entry),item.digest);
+  const {signature,...approval}=publicArchive.approvals.find(row=>row.entryId===item.entryId);
+  const archive=[entry], receipts=[{...approval,signature:sign({entry,approval})}];
+  const original=JSON.stringify({archive,receipts});
+  const before=buildPublishedAnnals(archive,receipts,secret,prior).html;
+  const after=buildPublishedAnnals(archive,receipts,secret,document).html;
+  assert.ok(before.includes('<article class="annal-entry" id="'+item.entryId+'"'));
+  assert.ok(!after.includes('<article class="annal-entry" id="'+item.entryId+'"'));
+  const corrected={...entry,title:'Corrected fictional proposal'};
+  const changed={...approval,contentSha256:contentDigest(corrected)};
+  const rendered=buildPublishedAnnals([corrected],[{...changed,signature:sign({entry:corrected,approval:changed})}],secret,document);
+  assert.match(rendered.html,/Corrected fictional proposal/);
+  assert.ok(after.includes('<p id="'+item.entryId+'"><a href="location.html#assembly-plan">'));
+  assert.equal(JSON.stringify({archive,receipts}),original);
+});

@@ -159,6 +159,11 @@ var AnnalsHistory = (function () {
     digest:'2911ccf02ad34ecae0b497b45598bc11e788812b5dda04007a8cf5852908363c',
     target:'observance-tuesday-joy-up'
   });
+  var ASSEMBLY_PROPOSAL = Object.freeze({
+    entryId:'annal-1c793f652007db46f903fa7a',
+    digest:'ef4d9104f3db841cd546e806557e82be3a5aadf6d1fa7f14bd817261fe81dd1c',
+    target:'assembly-plan'
+  });
   function joyUpObservance(){
     return {id:JOY_UP.target,heading:'The Tuesday Joy Up',cadence:'Tuesdays',
       passages:[{id:'opening',text:'On Tuesdays, members often share a Joy Up with the company: something that warmed the heart or simply made them happy.',
@@ -189,6 +194,6 @@ var AnnalsHistory = (function () {
   }
   return Object.freeze({empty:empty,claim:claim,propose:propose,apply:apply,withdraw:withdraw,resolve:resolve,chapters:chapters,
     openingObservances:openingObservances,christischTreatments:christischTreatments,
-    christischArchive:CHRISTISCH_ARCHIVE,joyUp:JOY_UP,joyUpObservance:joyUpObservance});
+    christischArchive:CHRISTISCH_ARCHIVE,joyUp:JOY_UP,joyUpObservance:joyUpObservance,assemblyProposal:ASSEMBLY_PROPOSAL});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsHistory;

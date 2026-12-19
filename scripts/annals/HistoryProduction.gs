@@ -564,9 +564,35 @@ function annalsJoyUpStage_(retire){
   return {state:state,stage:stage,digest:digest};
 }
 
+function annalsRetireAssemblyProposal_(){
+  var state=annalsBoundMaintenanceState_(false),current=state.current,serial=AnnalsProduction.serial;
+  var hash=function(value){return annalsHash_(serial(value));};
+  var relocation=AnnalsHistory.assemblyProposal, stage=annalsHistoryLedgerProjection_(current);
+  var relocations=stage.annalsRelocations||[];
+  if(current.schemaVersion!==3||!current.christischAnnalsRetired||
+      relocations.some(function(record){return record.entryId===relocation.entryId;})||
+      !annalsHistoryPublicEdition_(state,true)||annalsLiveAssemblyEdition_(current)!=='2027'||
+      !annalsHistoryReadPublic_('https://stammtischbrewery.com/annals.html').includes('<article class="annal-entry" id="'+relocation.entryId+'"'))
+    throw new Error('The exact 2027 Assembly plan and predecessor Annals card must be live');
+  var rows=annalsHistoryArchiveRows_(annalsOpeningArchive_());
+  var entry=rows&&rows.entries.get(relocation.entryId),approval=rows&&rows.approvals.get(relocation.entryId);
+  var folder=annalsHistoryArchiveFolder_(relocation.entryId), id=folder&&folder.getName();
+  var saved=folder&&annalsRead_(folder,'approval-private.json'),source=folder&&annalsRead_(folder,'source-private.json');
+  if(!entry||entry.category!=='assembly'||!approval||approval.contentSha256!==relocation.digest||
+      !annalsHistoryArchiveApproval_(entry,approval,annalsProps_().getProperty('ANNALS_PUBLISH_SIGNING_KEY')||'')||
+      !saved||!source||source.sourceId!==id||!annalsOrdinaryPublicationAllowed_(source)||
+      serial(saved.entry)!==serial(entry)||serial(saved.publication)!==serial(approval)||!annalsDraftRecoveryVerifiedLive_(folder,id))
+    throw new Error('The exact signed Assembly proposal and original private receipt must be available');
+  annalsOrdinarySourceGate_(source);
+  stage.annalsRelocations=relocations.concat([relocation]);
+  return {state:state,stage:stage,digest:hash({base:state.digest,stage:stage,source:hash(source),approval:approval,
+    grant:annalsConsentRegistry_().members[source.source.sender.toLowerCase()]})};
+}
+
 function annalsCheckedClubObservancesStage_(selection){
   if(selection==='joy-up')return annalsJoyUpStage_(false);
   if(selection==='retire-joy-up')return annalsJoyUpStage_(true);
+  if(selection==='retire-assembly-proposal')return annalsRetireAssemblyProposal_();
   if(selection===false||selection===true)return annalsClubObservancesCandidate_(selection);
   throw new Error('Choose an available Club Observances stage');
 }
@@ -1122,6 +1148,16 @@ function annalsReconcileHistoryLocked_(){
       annalsHash_(html.getContentText())===annalsHash_(AnnalsPublicDisplay.historyPage(pending.document)+'\n');
     var chain=exact?[pending.document]:annalsHistoryVerifiedOvertake_(pending,published);
     if(!chain)return {verified:false,retryAllowed:false};
+    if((pending.approval.attestations||[]).some(function(scope){return scope.target.startsWith('observance-assembly-');})&&
+        !annalsVerifiedAssemblyScopes_(published,pending.approval.attestations)||
+        pending.review.operation==='retire-assembly-proposal'&&annalsLiveAssemblyEdition_(published)!=='2027')
+      return {verified:false,retryAllowed:false};
+    if(pending.review.operation==='retire-assembly-proposal'){
+      var historyLink=annalsHistoryReadPublic_('https://stammtischbrewery.com/annals.html');
+      var proposal=AnnalsHistory.assemblyProposal;
+      if(!historyLink.includes('<p id="'+proposal.entryId+'"><a href="location.html#assembly-plan">')||
+          historyLink.includes('<article class="annal-entry" id="'+proposal.entryId+'"'))return {verified:false,retryAllowed:false};
+    }
     var name='history-live-'+pending.document.revision+'-private.json',existing=annalsRead_(root,name);
     if(existing){
       if(existing.digest!==pending.approval.contentSha256||!Number.isFinite(Date.parse(existing.verifiedAt)))throw new Error('Conflicting history verification evidence');

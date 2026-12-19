@@ -387,7 +387,10 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
   const legacy = combined && history.christischAnnalsRetired
     ? Object.keys(History.christischArchive).map(entryId=>({entryId,target:'christisch',label:'Christisch in Club Observances'}))
     : [];
-  const relocatedEntries = (history.annalsRelocations||[]).filter(r=>ids.has(r.entryId)).map(r=>{
+  const relocatedEntries = (history.annalsRelocations||[]).filter(r=>ids.has(r.entryId)&&
+    (r.target!==History.assemblyProposal.target||receipts.some(receipt=>receipt.entryId===r.entryId&&receipt.contentSha256===r.digest))).map(r=>{
+    if(r.target===History.assemblyProposal.target&&r.entryId===History.assemblyProposal.entryId&&r.digest===History.assemblyProposal.digest)
+      return {entryId:r.entryId,href:'location.html#assembly-plan',label:'View the Annual Assembly plan'};
     const target=history.observances.find(o=>o.id===r.target);
     const supported=target?.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.entryId===r.entryId&&s.digest===r.digest));
     return {entryId:r.entryId,target:supported?r.target:null,label:'View in Club Observances'};
@@ -396,8 +399,8 @@ function buildAnnals(entries, receipts, verifyReceipt, history = emptyHistory(),
   const hidden=new Set(retired.map(r=>r.entryId));
   const visible=accepted.filter(item=>!hidden.has(item.id));
   const relocated=retired.length ? '<div class="annal-relocations">'+retired.map(r=>
-    '<p id="'+r.entryId+'">'+(history.observances.some(o=>o.id===r.target)
-      ? '<a href="history.html#'+r.target+'">'+r.label+'</a>'
+    '<p id="'+r.entryId+'">'+(r.href||history.observances.some(o=>o.id===r.target)
+      ? '<a href="'+(r.href||'history.html#'+r.target)+'">'+r.label+'</a>'
       : 'This entry is no longer displayed here.')+'</p>').join('')+'</div>' : '';
   // Newest first by verified submission or public receipt, falling back to source dates.
   const orderTime = item => {
