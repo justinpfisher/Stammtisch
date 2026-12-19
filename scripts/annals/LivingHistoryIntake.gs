@@ -355,8 +355,7 @@ function annalsAssemblySeparateText_(source,draft,plan,assemblyOps){
     assemblyOps.some(function(op){return evidence.includes(op.span)||op.span.includes(evidence);})||
     /\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game|Friday dinner|Saturday breakfast|Saturday dinner|Sunday breakfast)\b/i.test(evidence)||
     /^(?:that|this|it|the (?:decision|assignment|proposal))\b[^.!?]*(?:not confirmed|not final|no longer|has changed|was a proposal)/i.test(evidence)||
-    /\b(?:gentlemen.s assembly|annual assembly)\b/i.test(source.source.subject)&&
-      /\b(?:snacks?|refreshments|leftovers?|programme|running order|customs?|presentations?|PowerPoint|meal assignments?)\b/i.test(evidence))return null;
+    /\b(?:snacks?|refreshments|leftovers?|programme|running order|customs?|presentations?|PowerPoint|meal assignments?)\b/i.test(evidence))return null;
   var title=typeof draft.title==='string'&&draft.title&&evidence.includes(draft.title)?draft.title:'';
   if(!title&&!['miscellany','quotation'].includes(draft.category)){
     title=evidence.split(/\r?\n/)[0].split(/[.!?](?:\s|$)/)[0].trim();

@@ -388,7 +388,7 @@ test('forwarded recipe paragraphs and a second meal cannot become mixed Annals c
     const f=destinationFixture(), span='Ken will cook Friday dinner.';
     const header=evidence.startsWith('Forwarded')?'\n\n----- Forwarded message -----\nFrom: sender@example.test\n':'';
     const body=span+header+'\n\n'+evidence;
-    const item=f.draft(body,{subject:'The 2027 Annual Assembly',category:'miscellany',annals:true,annalsEvidence:evidence,
+    const item=f.draft(body,{subject:'Assembly plans',category:'miscellany',annals:true,annalsEvidence:evidence,
       integrations:[assemblyUpdate('friday-dinner',span)]});
     f.route(item);
     if(evidence==='That is not confirmed.')assert.equal(f.events.length,0);
