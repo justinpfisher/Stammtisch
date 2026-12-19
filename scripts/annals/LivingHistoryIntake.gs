@@ -46,12 +46,14 @@ var AnnalsLivingHistory=(function(){
     return current;
   }
 
+  function authoredBody(body){
+    return body.split(/^[ \t]*(?:>|(?:from|sent|subject|to|cc|bcc)[ \t]*:|(?:-+[ \t]*)?(?:forwarded|original) message\b)/im,1)[0];
+  }
   function originalClaims(claims,source){
     var original=source.source;
     if(typeof original.subject!=='string'||typeof original.excerpt!=='string'||
       /^\s*fwd?:/i.test(original.subject)||example.test(original.subject+'\n'+original.excerpt))return false;
-    var own={subject:original.subject,excerpt:original.excerpt.split(
-      /^[ \t]*(?:>|(?:from|sent|subject|to|cc|bcc)[ \t]*:|(?:-+[ \t]*)?(?:forwarded|original) message\b)/im,1)[0]};
+    var own={subject:original.subject,excerpt:authoredBody(original.excerpt)};
     var screened=AnnalsAuto.safeSource(original.subject,original.excerpt,false);
     return screened.valid&&claims.every(function(c){
       return typeof c.span==='string'&&c.span.length>=18&&c.span.trim()===c.span&&
@@ -65,11 +67,15 @@ var AnnalsLivingHistory=(function(){
   };
   var approvedNames='Justin|Marc|Matt|Ken|Jamie|Jerome';
 
-  function assemblyChange(op,source,edition){
+  function assemblyChange(op,source,edition,separate){
     if(!originalClaims([op],source))return null;
-    var block=source.source[op.field].split(/\r?\n[ \t]*\r?\n/).filter(function(paragraph){return paragraph.includes(op.span);});
+    var body=authoredBody(source.source.excerpt);
+    if(separate)body=body.replace(separate.excerpt,'');
+    var paragraphs=(op.field==='subject'?source.source.subject:body).split(/\r?\n[ \t]*\r?\n/);
+    var block=paragraphs.filter(function(paragraph){return paragraph.includes(op.span);});
     if(block.length!==1)return null;
     var context=source.source.subject+'\n'+block[0];
+    if(/\b(?:unconfirmed|not (?:confirmed|decided|final|settled|going ahead)|no longer|did not go ahead|scratch that|propos(?:als?|e|ed) only)\b/i.test(body))return null;
     if(/\b(?:should|could|might|maybe|propos(?:als?|e|ed)|suggest(?:ions?|ed)?|only (?:an? )?ideas?|not (?:confirmed|decided|final|settled|going ahead)|would|undecided|if|whether|tentative|last (?:year|winter|February)|no longer|did not go ahead)\b|\?/i.test(context))return null;
     var years=context.match(/\b(?:19|20)\d\d\b/g)||[];
     if(years.some(function(year){return year!==edition;}))return null;
@@ -104,7 +110,7 @@ var AnnalsLivingHistory=(function(){
     });
   }
   return Object.freeze({fromEntry:fromEntry,removeRevokedCredit:removeRevokedCredit,
-    originalClaims:originalClaims,supportedClaims:supportedClaims,assemblyChange:assemblyChange});
+    authoredBody:authoredBody,originalClaims:originalClaims,supportedClaims:supportedClaims,assemblyChange:assemblyChange});
 })();
 
 function annalsHistoryPublicEdition_(state,requireRenderedPage){
@@ -191,7 +197,7 @@ function annalsPrepareIntegration_(state,id,source,assessment,assemblyEdition){
     if(op.destination==='assembly'){
       var change=assessment.assessment.riskFlags.length===0&&assemblyEdition&&
         ['anecdote','description','other'].includes(assessment.assessment.interpretation.intent)&&
-        AnnalsLivingHistory.assemblyChange(op,source,assemblyEdition);
+        AnnalsLivingHistory.assemblyChange(op,source,assemblyEdition,assessment.separate);
       if(!change){held.push('assembly');continue;}
       var standing=['presentations','traditions'].includes(op.target);
       var target='observance-assembly-'+(standing?'standing':assemblyEdition)+'-'+op.target;
@@ -322,16 +328,32 @@ function annalsVerifiedAssemblyScopes_(document,scopes){
   return !!current&&targets.every(function(target){return target.edition==='standing'||target.edition===current;});
 }
 
+function annalsMixedAssemblyLinks_(id,routed){
+  if(!routed.links.some(function(link){return link.startsWith('https://stammtischbrewery.com/location.html#assembly-');}))
+    return [];
+  var state=annalsBoundMaintenanceState_(false),record=(state.ledger.destinationSources||{})[id];
+  if(!record||record.assessment!==routed.assessment||record.withdrawn)return [];
+  if(!annalsHistoryPublicEdition_(state))return null;
+  var edition=annalsLiveAssemblyEdition_(state.current);
+  if(!edition)return null; // Temporary live read failure. Leave the mail unreserved.
+  var scopes=record.scopes.filter(function(scope){
+    var target=AnnalsPublicDisplay.assemblyTarget(scope.target);
+    return target&&(target.edition==='standing'||target.edition===edition);
+  });
+  return annalsDestinationLinks_(state.current,scopes);
+}
+
 function annalsAssemblySeparateText_(source,draft,plan,assemblyOps){
   if(!assemblyOps.length||!plan.annals||!plan.annalsEvidence||draft.category==='assembly'||
     source.attachmentManifest?.items.length!==0)return null;
-  var body=source.source.excerpt, evidence=plan.annalsEvidence;
+  var body=AnnalsLivingHistory.authoredBody(source.source.excerpt), evidence=plan.annalsEvidence;
+  if(/^\s*fwd?:/i.test(source.source.subject))return null;
   var at=body.indexOf(evidence);
   if(at<0||body.indexOf(evidence,at+1)>=0||
     at>0&&!/\r?\n[ \t]*\r?\n[ \t]*$/.test(body.slice(0,at))||
     body.slice(at+evidence.length).trim()&&!/^[ \t]*\r?\n[ \t]*\r?\n/.test(body.slice(at+evidence.length))||
     assemblyOps.some(function(op){return evidence.includes(op.span)||op.span.includes(evidence);})||
-    /\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game)\b/i.test(evidence))return null;
+    /\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game|Friday dinner|Saturday breakfast|Saturday dinner|Sunday breakfast)\b/i.test(evidence))return null;
   var title=typeof draft.title==='string'&&draft.title&&evidence.includes(draft.title)?draft.title:'';
   if(!title&&!['miscellany','quotation'].includes(draft.category)){
     title=evidence.split(/\r?\n/)[0].split(/[.!?](?:\s|$)/)[0].trim();
@@ -412,7 +434,7 @@ function annalsRouteDestinations_(folder,id,source,draft){
       annalsNotifyDraftReady_(folder,'assembly_page_unverified',true);
     return waiting;
   }
-  var projection=annalsPrepareIntegration_(state,id,source,Object.assign({},assessment,{plan:plan}),assembly);
+  var projection=annalsPrepareIntegration_(state,id,source,Object.assign({},assessment,{plan:plan,separate:separate}),assembly);
   if(!projection.scopes.length){
     var links=annalsDestinationLinks_(state.current,projection.covered);
     if(links.length&&annalsHistoryReadPublic_('https://stammtischbrewery.com/history.html')!==AnnalsPublicDisplay.historyPage(state.current)+'\n')

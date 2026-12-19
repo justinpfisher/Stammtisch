@@ -873,7 +873,7 @@ test('a verified mixed Assembly contribution reserves one combined confirmation'
   const x=mock(), id='7'.repeat(64), mail=[];
   Object.assign(x.context,{
     annalsDraftRecoveryVerifiedLive_:()=>true,annalsOrdinaryPublicationAllowed_:()=>true,
-    annalsOrdinarySourceGate_:()=>{},GmailApp:{sendEmail:(...args)=>mail.push(args)}
+    annalsOrdinarySourceGate_:()=>{},annalsMixedAssemblyLinks_:()=>null,GmailApp:{sendEmail:(...args)=>mail.push(args)}
   });
   x.files.delete('source-private.json');
   x.folder.createFile('source-private.json',JSON.stringify({source:{sender:'member@example.test'}}));
@@ -881,6 +881,10 @@ test('a verified mixed Assembly contribution reserves one combined confirmation'
     state:'editorial_settled',assemblyMixed:true,links:['https://stammtischbrewery.com/location.html#assembly-plan']
   }));
   const live={state:'verified_live',confirmationPending:true};
+  x.context.annalsFinishPublicationConfirmation_(x.folder,id,'auto-live-verification-private.json',live,false);
+  assert.equal(mail.length,0);
+  assert.equal(x.files.has('published-email-private.json'),false);
+  x.context.annalsMixedAssemblyLinks_=()=>['https://stammtischbrewery.com/location.html#assembly-plan'];
   x.context.annalsFinishPublicationConfirmation_(x.folder,id,'auto-live-verification-private.json',live,false);
   x.context.annalsFinishPublicationConfirmation_(x.folder,id,'auto-live-verification-private.json',live,false);
   assert.equal(mail.length,1);

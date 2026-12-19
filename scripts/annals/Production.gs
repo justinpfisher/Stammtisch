@@ -2447,6 +2447,8 @@ function annalsFinishPublicationConfirmation_(folder,id,receiptName,live,correct
       var source=annalsRead_(folder,'source-private.json');
       if(!annalsOrdinaryPublicationAllowed_(source))return;
       annalsOrdinarySourceGate_(source);
+      var assemblyLinks=assemblyMixed?annalsMixedAssemblyLinks_(id,routed):[];
+      if(assemblyLinks===null)return;
       // Never repeat after the reservation exists, including any unknown Gmail
       // result. A failure before the reservation can resume from the live proof.
       annalsWriteOnce_(folder,emailName,{state:'attempted_once',at:new Date().toISOString()});
@@ -2455,9 +2457,7 @@ function annalsFinishPublicationConfirmation_(folder,id,receiptName,live,correct
           (correction?'Your Annals contribution, including its exact correction, was verified on the public website:\n':
             'Your contribution now appears on the public website:\n')+
           'https://stammtischbrewery.com/annals.html#annal-'+id.slice(0,24)+
-          (assemblyMixed?'\n'+routed.links.filter(function(link){
-            return /^https:\/\/stammtischbrewery\.com\/location\.html#assembly-(?:plan|traditions)$/.test(link);
-          }).join('\n'):'')+
+          (assemblyLinks.length?'\n'+assemblyLinks.join('\n'):'')+
           '\n\nFor a correction or withdrawal, contact the Club owner. Old copies in public GitHub history may remain.');
       }catch(ignored){/* A reserved mail attempt is never replayed. */}
     }

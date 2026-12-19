@@ -353,7 +353,8 @@ test('an Assembly proposal or recollection cannot make a plan or a duplicate Ann
     ['Unconfirmed Assembly meal proposal','Ken will cook Friday dinner.','Ken will cook Friday dinner.','friday-dinner'],
     ['Planning the 2028 Assembly','Ken will cook Friday dinner.','Ken will cook Friday dinner.','friday-dinner'],
     ['Assembly snacks','Last year, snacks included brownies.','Last year, snacks included brownies.','snacks'],
-    ['Assembly','Ken will cook Friday dinner. That is not confirmed.','Ken will cook Friday dinner.','friday-dinner']
+    ['Assembly','Ken will cook Friday dinner. That is not confirmed.','Ken will cook Friday dinner.','friday-dinner'],
+    ['Assembly','Ken will cook Friday dinner.\n\nThat is not confirmed.','Ken will cook Friday dinner.','friday-dinner']
   ]){
     const f=destinationFixture();
     const item=f.draft(body,{subject,category:'assembly',annals:true,integrations:[assemblyUpdate(target,span)]});
@@ -379,6 +380,21 @@ test('a separately supported recipe survives an Assembly update in the same emai
   assert.equal(f.calls.annalsProjection.excerpt,recipe);
   assert.equal(f.calls.mail.length,0);
   assert.equal(f.events.length,1);
+});
+
+test('forwarded recipe paragraphs and a second meal cannot become mixed Annals copy',()=>{
+  for(const evidence of ['Forwarded drink recipe\n1 oz fixture ingredient\nStir the fixture drink.',
+    'Marc will cook Saturday dinner.']){
+    const f=destinationFixture(), span='Ken will cook Friday dinner.';
+    const header=evidence.startsWith('Forwarded')?'\n\n----- Forwarded message -----\nFrom: sender@example.test\n':'';
+    const body=span+header+'\n\n'+evidence;
+    const item=f.draft(body,{category:'miscellany',annals:true,annalsEvidence:evidence,
+      integrations:[assemblyUpdate('friday-dinner',span)]});
+    f.route(item);
+    if(f.events.length){f.serveNext();f.tick();f.route(item);}
+    assert.equal(f.calls.annals,0);
+    assert.equal(f.calls.annalsProjection,undefined);
+  }
 });
 
 test('a privately archived contribution reaches a terminal receipt without any dispatch or hold notice',()=>{
