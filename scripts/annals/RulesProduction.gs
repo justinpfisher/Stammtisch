@@ -47,7 +47,15 @@ function annalsProcessRuleRequest_(id){
     annalsFile_(f,'quarantine-private.json')||annalsFile_(f,'col-proposal-private.json')||
     source.source.sourceTruncated||source.source.subjectTruncated||source.source.excerptTruncated||
     p.getProperty('ANNALS_AI_ENABLED')!=='true'||!annalsPublisherDispatchReady_())return false;
-  if(annalsFile_(f,'col-rule-request-private.json'))return false;
+  if(annalsFile_(f,'col-rule-request-private.json')){
+    if(!annalsFile_(f,'rules-outcome-notice-private.json')&&
+       !annalsFile_(f,'rules-engineering-needed-notice-private.json')&&
+       !annalsFile_(f,'col-v3-stage-dispatch-private.json')){
+      var savedRequest=annalsRead_(f,'col-rule-request-private.json');
+      if(savedRequest)annalsFollowUpRuleRequest_(f,id,source,savedRequest,false);
+    }
+    return false;
+  }
   if(annalsFile_(f,'col-rule-outcome-private.json')){
     // Recover only a notice that was never reserved. A previously attempted
     // email, including an ambiguous send, keeps its existing once-only marker.
@@ -56,6 +64,12 @@ function annalsProcessRuleRequest_(id){
       if(previousOutcome)annalsRuleReviewNotice_(f,id,previousOutcome);
     }
     return false;
+  }
+  if(annalsFile_(f,'col-source-outline-private.json')){
+    var savedOutline=annalsRead_(f,'col-source-outline-private.json');
+    if(savedOutline&&['member-rule-additions-outline-v1','complete-member-rewrite-outline-v1'].indexOf(savedOutline.kind)>=0)
+      return annalsRuleInterpretationReview_(f,id,
+        savedOutline.kind==='member-rule-additions-outline-v1'?'RULE_ADDENDUM':'RULE_VALIDATION',savedOutline);
   }
   if(annalsFile_(f,'ai-attempt-private.json'))return annalsRecoverRuleInterpretation_(f,id,source);
   if(!annalsFile_(f,'rules-ack-notice-private.json'))
@@ -123,7 +137,7 @@ function annalsRuleSourceFacts_(source){
   return {senderAuthenticated:source.senderAuthenticated===true,
     member:annalsSpeakerIdentities_()[source.source.sender],freshOperativeWindow:true,replayed:false,
     truncated:!!(source.source.sourceTruncated||source.source.subjectTruncated||source.source.excerptTruncated),
-    text:source.source.subject+'\n'+source.source.excerpt,receivedAt:source.source.receivedAt};
+    body:source.source.excerpt,text:source.source.subject+'\n'+source.source.excerpt,receivedAt:source.source.receivedAt};
 }
 
 function annalsRuleReviewNoticeReserved_(folder){
@@ -180,9 +194,14 @@ function annalsUseRuleResponse_(folder,id,source,base,text,releaseAvailable){
       error.ruleCode||code,outline);
   }
   annalsWriteOnce_(folder,'col-rule-request-private.json',result);
+  annalsFollowUpRuleRequest_(folder,id,source,result,releaseAvailable);
+  return true;
+}
+
+function annalsFollowUpRuleRequest_(folder,id,source,result,releaseAvailable){
   if(result.state==='awaiting_clarification')
     annalsRuleNotice_(folder,source.source.sender,'outcome',result.questions&&result.questions.join('\n')||result.question);
-  if(result.state!=='awaiting_implementation')return true;
+  if(result.state!=='awaiting_implementation')return;
   var editorialStage=false;
   if(releaseAvailable){
     try{var queued=annalsStageEditorialRewrite_(id);editorialStage=!!(queued&&queued.dispatchAccepted);}
@@ -193,10 +212,9 @@ function annalsUseRuleResponse_(folder,id,source,base,text,releaseAvailable){
     try{var literal=annalsStageLiteralRule_(id);editorialStage=!!(literal&&literal.dispatchAccepted);}
     catch(unsupported){/* No dispatch replay or change of eligibility. */}
   }
-  if(!editorialStage)
+  if(!editorialStage&&!annalsFile_(folder,'col-v3-stage-dispatch-private.json'))
     annalsRuleNotice_(folder,p.getProperty('ANNALS_OWNER_EMAIL'),'engineering-needed',
       'An authenticated member CoL amendment is ready for implementation. Review the owner-only desk: '+p.getProperty('ANNALS_REVIEW_URL')+'?item='+id);
-  return true;
 }
 
 /** Engineering qualification, not an owner vote on member authority. The

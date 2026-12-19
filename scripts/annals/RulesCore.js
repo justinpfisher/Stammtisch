@@ -81,7 +81,7 @@ var AnnalsRules = (function () {
        source.replayed===true||source.truncated===true||MEMBERS.indexOf(source.member)<0||
        typeof source.text!=='string'||source.text.length>16000||
        !base||!base.id||!/^[a-f0-9]{64}$/.test(base.digest||''))return null;
-    var original=normalizedLines(source.text);
+    var original=normalizedLines(typeof source.body==='string'?source.body:source.text);
     var divider=/^--[ \t]*$/m.exec(original);
     var intro=divider&&original.slice(0,divider.index);
     if(!intro||intro.length>900||/\b(?:draft|proposal|consider|tentative|discussion|quoted|not adopted)\b/i.test(intro)||

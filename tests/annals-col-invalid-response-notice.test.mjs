@@ -131,7 +131,7 @@ test('failed model mapping of a complete rule rewrite retains a verbatim source 
 
 
 const addendum = {...source,source:{...source.source,
-  excerpt:'Hello committee!\n\nHere are two new additions to incorporate into the Celebration of Life\nrules. Thanks!\n\n--\n\nFIRST NEW RULE\n\nOne original\nsentence.\n\nSECOND NEW RULE\n\nAnother original provision.'}};
+  excerpt:'Here are two new additions to incorporate into the Celebration of Life\nrules. Thanks!\n\n--\n\nFIRST NEW RULE\n\nOne original\nsentence.\n\nSECOND NEW RULE\n\nAnother original provision.'}};
 
 test('explicit authored addenda enter implementation once without an AI call or duplicate acknowledgement',()=>{
   const f=fixture(),read=f.ctx.annalsRead_;
@@ -200,4 +200,14 @@ test('the request contract supplies exact catalog keys and reserves comparison t
   assert.equal(child.properties.sourceExcerpt.maxLength,2000);
   assert.equal(f.ctx.AnnalsRules.additionsOutline(
     {...f.ctx.annalsRuleSourceFacts_(addendum),senderAuthenticated:false},base,'col-fictional'),null);
+});
+
+
+test('a saved valid request whose owner handoff was interrupted resumes without an AI or dispatch attempt',()=>{
+  const f=fixture();
+  f.written.set('col-rule-request-private.json',{state:'awaiting_implementation'});
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.deepEqual(f.calls,[]);
+  assert.deepEqual(f.notices.map(n=>n.kind),['engineering-needed']);
 });
