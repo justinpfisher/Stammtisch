@@ -4,7 +4,7 @@
  * A held result contains no guessed allocation or draft right. */
 import {ageAt, basePoints} from './celebration-rules.mjs';
 import {readClubState, celebrityKey, januaryHandover, competitionYearForDeathDate,
-  correctedCompetitionYear, firstReportDate, isProtectedPick, applyPointsCorrections} from './col-club-state.mjs';
+  correctedCompetitionYear, firstReportDate, isProtectedPick, applyPointsCorrections, ruleAwardPoints, annualRedraftEnded} from './col-club-state.mjs';
 
 export const MEMBERS=Object.freeze(['fish','marc','matt','ken','jamie','jerome']);
 export const STAGES=Object.freeze(['Winner declared','Protections','Steals',"Devil’s Share",'Jettisons','Draft','Coronation of Diamonds']);
@@ -38,14 +38,14 @@ export function validateSelections(members) {
 export function migrateBaseline(data, clubState) {
   readClubState(clubState);validateSelections(data.members);
   assert(Number.isInteger(data.year)&&data.year>=2026&&date(data.asOf),'Invalid baseline season');
-  const ids=new Set();
+  const ids=new Set(), rulePoints=ruleAwardPoints(data);
   for(const m of data.members) {
     assert(Number.isInteger(m.score),'Invalid historical total');
     for(const p of m.picks) {
       assert(typeof p.id==='string'&&!ids.has(p.id),'Duplicate historical row');ids.add(p.id);
       assert(typeof p.counted==='boolean'&&(!p.counted||Number.isInteger(p.points)),'Invalid historical allocation');
     }
-    assert(m.picks.filter(p=>p.counted).reduce((n,p)=>n+p.points,0)===m.score,'Historical total does not reconcile');
+    assert(m.picks.filter(p=>p.counted).reduce((n,p)=>n+p.points,0)+(rulePoints.get(m.id)??0)===m.score,'Historical total does not reconcile');
   }
   return {schemaVersion:1,baseline:structuredClone(data),corrected:applyPointsCorrections(structuredClone(data),clubState),
     consumedPeople:[...new Set(data.members.flatMap(m=>m.picks.filter(p=>p.counted||p.actualDeathDate||p.dateOfPassing).map(key)))],
@@ -132,7 +132,7 @@ function compareDraftRights(a,b){
   return a.at.localeCompare(b.at)||a.personKey.localeCompare(b.personKey);
 }
 
-export function annualRights(events,totals,seasonYear) {
+export function annualRights(events,totals,seasonYear,clubState=null) {
   assert(MEMBERS.every(id=>Number.isInteger(totals[id])),'Complete signed standings required');
   const relevant=events.filter(e=>e.seasonYear===seasonYear);
   const seen=new Set();
@@ -150,7 +150,14 @@ export function annualRights(events,totals,seasonYear) {
   }
   rights.sort(compareDraftRights);
   const scores=Object.values(totals),min=Math.min(...scores),max=Math.max(...scores);
-  return {rights,held,winners:MEMBERS.filter(id=>totals[id]===max),devil:MEMBERS.filter(id=>totals[id]===min),
+  const winners=MEMBERS.filter(id=>totals[id]===max);
+  const cutoff=januaryHandover(seasonYear+1);
+  const prizeRecipients=winners.map(memberId=>{
+    const passing=clubState?.memberPassings?.find(event=>event.memberId===memberId);
+    const deceased=passing&&(passing.diedAt?Date.parse(passing.diedAt)<=Date.parse(cutoff.utc):passing.diedOn<=cutoff.date);
+    return {memberId,beneficiary:deceased?'next_of_kin':'member'};
+  });
+  return {rights,held,winners,prizeRecipients,devil:MEMBERS.filter(id=>totals[id]===min),
     tiedOrder:MEMBERS.filter(id=>MEMBERS.some(other=>id!==other&&totals[id]===totals[other]))};
 }
 
@@ -160,6 +167,7 @@ export function beginDraft({members,clubState,completedYear,at,awards,totals,ord
   validateSelections(members);readClubState(clubState);
   assert(Number.isInteger(completedYear)&&completedYear>=2026&&MEMBERS.every(id=>Number.isInteger(totals[id])),'Complete draft season and standings required');
   assert(instant(at)&&Date.parse(at)>=Date.parse(januaryHandover(completedYear+1).utc),'Draft precedes handover');
+  assert(!annualRedraftEnded(clubState,torontoDay(at)),'Annual redraft ended after the first member passing');
   assert(Array.isArray(order)&&order.length===6&&new Set(order).size===6&&order.every(id=>MEMBERS.includes(id)),'Recorded full draft order required');
   assert(order.every((id,i)=>i===0||totals[order[i-1]]<=totals[id]),'Draft order must follow standings');
   // Decisions are signed/attributed by the adapter, never inferred from names.
@@ -220,7 +228,8 @@ function nextDrafter(s){
   }
   throw Error('Draft turn bound exceeded');
 }
-export function applyDraftAction(state,action) {
+export function applyDraftAction(state,action,clubState=null) {
+  assert(!annualRedraftEnded(clubState),'Annual redraft ended after the first member passing');
   assert(!state.closed&&Number.isInteger(state.stage)&&state.stage>=1&&state.stage<=7,'Draft is closed or invalid');
   assert(action&&typeof action.id==='string'&&/^[a-z0-9-]{6,80}$/.test(action.id)&&!state.actions.some(a=>a.id===action.id),'Unique recorded action required');
   assert(action.stage===state.stage,'Seven-stage sequence required');

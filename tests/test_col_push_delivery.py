@@ -92,6 +92,25 @@ class CoLPushTests(unittest.TestCase):
                 "successful": 3, "failed": 0, "errored": 0}
         return io.BytesIO(json.dumps({**view, **changes}).encode())
 
+
+    def test_new_drought_points_attach_to_the_genuine_passing_only(self):
+        old, new = self.event_data()
+        member = new["members"][0]
+        pick = member["picks"][1]
+        date = new["asOf"]
+        new["ruleAwards"] = [{"kind":"drought","id":"drought:2026:"+pick["id"],
+            "memberId":member["id"],"name":pick["name"],"pickId":pick["id"],"points":3,
+            "thresholdDays":10,"dryDays":12,"multiplier":1,
+            "startedAfter":(dt.date.fromisoformat(date)-dt.timedelta(days=13)).isoformat(),"endedOn":date}]
+        member["score"] += 3
+        event, = self.events(old,new)
+        self.assertIn("+57 points",event["message"])
+        with_award = copy.deepcopy(new)
+        with_award["ruleAwards"][0]["thresholdDays"] -= 1
+        with_award["ruleAwards"][0]["points"] += 1
+        with_award["members"][0]["score"] += 1
+        self.assertEqual(self.events(new,with_award),[])
+
     def test_new_alert_sends_name_first_with_actual_points_and_person_link(self):
         old, new = self.event_data()
         event, = self.events(old, new)

@@ -112,7 +112,7 @@ export function qualifySheetSync({before,after,clubState,confirmations=[],checke
     calculated.push(calculatedEvent);
   }
   const rights=annualRights(calculated,
-    Object.fromEntries(migration.corrected.members.map(m=>[m.id,m.score])),after.year);
+    Object.fromEntries(migration.corrected.members.map(m=>[m.id,m.score])),after.year,clubState);
   return {status:'qualified',historicalEntries:before.members.reduce((n,m)=>n+m.picks.length,0),
     historicalAwards:before.members.reduce((n,m)=>n+m.picks.filter(p=>p.counted).length,0),
     prospectivePassings:calculated.length,unresolvedAnnualTies:rights.held.length};

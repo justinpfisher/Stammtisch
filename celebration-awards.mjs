@@ -1,3 +1,4 @@
+import {annualRedraftEnded, competitionYearAt} from './col-club-state.mjs';
 import { ageAt, basePoints, cavalcadeRule, copycatRule } from './celebration-rules.mjs';
 import {firstReportDate, isProtectedPick, competitionYearForDeathDate, correctedCompetitionYear, isJettisonEligible} from './col-club-state.mjs?v=col-renewal-snapshot-20261021';
 
@@ -107,6 +108,18 @@ export function awardEvents(data, clubState = null) {
       diamond:event.entries.some(p => isProtectedPick(p,p.memberId,clubState,diedOn)),
       allocations:event.entries.filter(p => p.counted).map(p => ({id:p.memberId, name:p.memberName, points:p.points})) };
   });
+}
+
+export function openDroughtBonus(data, now = new Date()) {
+  const progress = data.droughtProgress;
+  if (!progress || !Number.isInteger(progress.thresholdDays) || progress.thresholdDays < 1 ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(progress.since) || !Number.isFinite(Date.parse(progress.since)))
+    return null;
+  const activeYear = competitionYearAt(now.toISOString().replace(/\.\d{3}Z$/,'Z'));
+  if (activeYear !== null && activeYear !== data.year) return null;
+  const current = torontoDateAtInstant(now.getTime());
+  const dryDays = Math.max(0,daysBetween(progress.since,current)-1);
+  return {dryDays, thresholdDays:progress.thresholdDays, points:Math.max(0,dryDays-progress.thresholdDays+1)};
 }
 
 export function calculateAwards(data, settings = data.awardSettings ?? {}, policy = {}, clubState = null) {
@@ -286,7 +299,22 @@ export function calculateAwards(data, settings = data.awardSettings ?? {}, polic
   cards.push({id:'birthday-buffet', title:'Birthday Buffet', status:buffet.length ? 'Recorded birthday dates' : 'No birthday dates noted',
     value:buffet.length ? names(buffet.map(x => ({name:x.recipient}))) : 'No match noted', description:'The Club uses the date recorded in its shared spreadsheet as the first WhatsApp report date, unless corrected.',
     details:buffet.map(x => `${x.name} · ${dateText(x.date)} · Possible birthday member: ${x.recipient}. Recorded allocation: ${x.allocations.map(a => `${a.name} ${a.points}`).join(', ') || 'none'}${x.decision ? `. ${x.decision}` : x.expected === null ? '. Age at death needs confirmation.' : `. Indicative age-based value: ${x.expected} points. The Sheet's recorded awards remain authoritative.`}`).concat(['The spreadsheet date is accepted by default unless a member corrects it. Previous Club awards remain as recorded; this preview does not independently award points.'], [`Birthday register (${data.year}, Metric first): ${birthdayDisplay}.`])});
+  const openDrought=openDroughtBonus(data);
+  if(openDrought)cards.push({id:'drought-bonus',title:'Drought bonus',status:'Current competition',
+    value:openDrought.points+' '+(openDrought.points===1?'point':'points')+' available',
+    description:openDrought.dryDays+' full days without a passing. The threshold is '+openDrought.thresholdDays+' days.',
+    details:['The bonus goes to the member whose selection ends the drought. A Diamond doubles it. Renewal resets the count.']});
+  const adjustments=data.ruleAwards??[];
+  if(adjustments.length)cards.push({id:'rule-adjustments',title:'Rule adjustments',status:'Recorded points',
+    value:'Included in the standings',description:'Additional points recorded separately from ordinary celebrity awards.',
+    details:adjustments.map(award=>{
+      const member=members.find(item=>item.id===award.memberId)?.name??'';
+      return award.kind==='member_passing'?member+' · '+award.points+' points to next of kin':
+        award.name+' · '+member+' +'+award.points+' for '+award.dryDays+' full days without a passing'+
+        (award.multiplier===2?' · doubled for a Diamond':'');
+    })});
   return { year:data.year, asOf:data.asOf, final, cards, draft, events, undated,
+    draftEnded:annualRedraftEnded(clubState,data.asOf),
     officialAwardCards:policy.oldestDeathSteal === true ? 4 : 3 };
 }
 
@@ -312,5 +340,6 @@ export function orderedDraftBenefits(benefits) {
 }
 
 export function draftMarkup(model) {
+  if(model.draftEnded)return '<p>Annual redrafting has ended. Lists stay in place except for celebrity passings.</p>';
   return model.draft.map(member => `<article class="draft-card"><h3><a href="#the-lists" data-member-link="${e(member.id)}">${e(member.name)}</a></h3><p class="draft-position">${member.tied ? 'Tied at' : 'Pick'} ${member.rank} · ${member.score} points${member.tied ? ' · Rock, paper, scissors decides order' : ''}</p><ul>${orderedDraftBenefits(member.benefits).map(b => `<li><strong>${e(b.kind)}${b.confirmed ? '' : ' to confirm'}</strong> · ${e(b.event)} (${e(b.reason)})${b.sameDayOrderUnknown ? ' · Same-date order needs confirmation' : ''}</li>`).join('')}${member.youngest ? '<li>Youngest-death Blood Diamond contender</li>' : ''}${member.devil ? '<li>Devil’s Share contender: choose a Steal or Blood Diamond</li>' : ''}${!member.benefits.length && !member.youngest && !member.devil ? '<li>No draft benefit indicated yet</li>' : ''}</ul><p>${member.vacancies} listed ${member.vacancies === 1 ? 'passing' : 'passings'} to replace · Up to ${member.optionalJettisons} eligible optional jettisons to make up to five spaces.</p></article>`).join('');
 }

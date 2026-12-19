@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {openDroughtBonus} from '../celebration-awards.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { awardEvents, calculateAwards, awardsMarkup, draftMarkup, orderedDraftBenefits, metricBirthdayLabel, birthdayCalendar } from '../celebration-awards.mjs';
@@ -432,4 +433,12 @@ test('draft displays placed Protection rights before earned Steals, ordered by a
   assert.ok(markup.indexOf('Earlier Steal') < markup.indexOf('Late Steal'));
   assert.match(markup,/Same-date order needs confirmation/);
   assert.equal(JSON.stringify(benefits),original,'preview does not mutate rights or their source');
+});
+
+test('open Drought accumulates whole days and resets at the existing Toronto Renewal instant',()=>{
+  const data={year:2026,droughtProgress:{since:'2027-01-01',thresholdDays:10}};
+  assert.deepEqual(openDroughtBonus(data,new Date('2027-01-12T05:00:00Z')),
+    {dryDays:10,thresholdDays:10,points:1});
+  assert.equal(openDroughtBonus(data,new Date('2027-01-16T00:59:59Z')).points,4);
+  assert.equal(openDroughtBonus(data,new Date('2027-01-16T01:00:00Z')),null);
 });
