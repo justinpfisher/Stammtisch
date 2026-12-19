@@ -14,5 +14,19 @@
   "seasonCorrections": [],
   "pointsCorrections": [],
   "protectionPlacements": [],
-  "draftActions": []
+  "draftActions": [],
+  "droughtSeasons": [
+    {
+      "seasonYear": 2026,
+      "firstDay": "2026-01-16",
+      "thresholdDays": 54,
+      "endings": [
+        {
+          "diedOn": "2026-12-01",
+          "name": "Michael Caine",
+          "born": "1933-03-14"
+        }
+      ]
+    }
+  ]
 }

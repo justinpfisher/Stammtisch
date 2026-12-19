@@ -34,14 +34,22 @@
     "name": "Kevin Keegan",
     "born": "1951-02-14",
     "allocationDecision": "Group vote approved the exception: 12 points to Matt and 13 points to Ken.",
-    "confirmedBy": "Justin"
+    "confirmedBy": "Justin",
+    "actualDeathDate": "2026-07-20",
+    "sourceUrl": "https://www.liverpoolfc.com/news/liverpool-fc-deeply-saddened-passing-kevin-keegan",
+    "sourceLabel": "Liverpool FC announcement",
+    "verifiedOn": "2026-12-18"
   },
   {
     "memberId": "ken",
     "name": "Kevin Keegan",
     "born": "1951-02-14",
     "allocationDecision": "Group vote approved the exception: 12 points to Matt and 13 points to Ken.",
-    "confirmedBy": "Justin"
+    "confirmedBy": "Justin",
+    "actualDeathDate": "2026-07-20",
+    "sourceUrl": "https://www.liverpoolfc.com/news/liverpool-fc-deeply-saddened-passing-kevin-keegan",
+    "sourceLabel": "Liverpool FC announcement",
+    "verifiedOn": "2026-12-18"
   },
   {
     "memberId": "jerome",
@@ -117,5 +125,78 @@
       "https://www.pm.gc.ca/en/news/statements/2026/12/13/statement-prime-minister-carney-passing-right-honourable-paul-martin"
     ],
     "evidenceMethod": "Reuters reports the actual time from the Martin Family Initiative. Senate Hansard independently confirms the December 13 date."
+  },
+  {
+    "memberId": "matt",
+    "name": "Tim Curry",
+    "born": "1946-04-19",
+    "actualDeathDate": "2026-08-25",
+    "actualDeathAt": "2026-08-25T23:18:00-07:00",
+    "sourceUrl": "https://people.com/tim-curry-cause-of-death-revealed-12068616",
+    "sourceLabel": "People, citing the Los Angeles County public health record and Curry's manager",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "matt",
+    "name": "Ali Khamenei",
+    "born": "1939-04-19",
+    "actualDeathDate": "2026-02-28",
+    "sourceUrl": "https://www.wral.com/news/ap/55f9a-the-year-in-review-influential-people-who-have-died-in-2026/",
+    "sourceLabel": "Associated Press year-in-review chronology via WRAL",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "fish",
+    "name": "Ted Turner",
+    "born": "1938-11-19",
+    "actualDeathDate": "2026-05-06",
+    "sourceUrl": "https://www.tedturner.com/2026/05/philanthropist-environmentalist-and-cable-pioneer-ted-turner-passes-at-87/",
+    "sourceLabel": "Turner Enterprises statement on behalf of the Turner family",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "jerome",
+    "name": "James Van Der Beek",
+    "born": "1977-03-08",
+    "actualDeathDate": "2026-02-11",
+    "sourceUrl": "https://www.wral.com/news/ap/55f9a-the-year-in-review-influential-people-who-have-died-in-2026/",
+    "sourceLabel": "Associated Press year-in-review chronology via WRAL",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "jerome",
+    "name": "Alan Greenspan",
+    "born": "1926-03-06",
+    "actualDeathDate": "2026-06-22",
+    "sourceUrl": "https://www.wral.com/news/ap/55f9a-the-year-in-review-influential-people-who-have-died-in-2026/",
+    "sourceLabel": "Associated Press year-in-review chronology via WRAL",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "jerome",
+    "name": "Eric Dane",
+    "born": "1972-11-09",
+    "actualDeathDate": "2026-02-19",
+    "sourceUrl": "https://www.wral.com/news/ap/55f9a-the-year-in-review-influential-people-who-have-died-in-2026/",
+    "sourceLabel": "Associated Press year-in-review chronology via WRAL",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "ken",
+    "name": "Chuck Norris",
+    "born": "1940-03-10",
+    "actualDeathDate": "2026-03-19",
+    "sourceUrl": "https://www.wral.com/news/ap/55f9a-the-year-in-review-influential-people-who-have-died-in-2026/",
+    "sourceLabel": "Associated Press year-in-review chronology via WRAL",
+    "verifiedOn": "2026-12-18"
+  },
+  {
+    "memberId": "jamie",
+    "name": "Robert Duvall",
+    "born": "1931-01-05",
+    "actualDeathDate": "2026-02-15",
+    "sourceUrl": "https://www.wral.com/news/ap/55f9a-the-year-in-review-influential-people-who-have-died-in-2026/",
+    "sourceLabel": "Associated Press year-in-review chronology via WRAL",
+    "verifiedOn": "2026-12-18"
   }
 ]
