@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
 import display from '../scripts/annals/PublicDisplay.js';
+import core from '../scripts/annals/ProductionCore.js';
 import {historyBacklinks, historyCredits, subtractStaleHistory} from '../scripts/annals/BoundHistory.mjs';
 import {applyHistoryRevision, historyDigest, renderHistory} from '../scripts/annals/HistoryPublisher.mjs';
 
@@ -39,7 +40,7 @@ function proposal(span=recall,{chapter='traditions',extra=false,voice=0}={}){
   }
   return {chapter,claims,paragraphs};
 }
-const completion=raw=>({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(raw)}]}]});
+const completion=(raw,model=core.MODEL)=>({model,status:'completed',output:[{type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify(raw)}]}]});
 
 function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
   const opening={schemaVersion:2,revision:1,updatedAt:at,chapters:chapterIds.map(id=>({
@@ -193,9 +194,12 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
       const historyContext=cx.annalsHistoryIntakeContext_();
       if(historyContext){
         const proposed=item.files.get('draft-private.json').historyNarrative;
-        const responseText=JSON.stringify(completion({...item.raw,historyNarrative:proposed?[proposed]:[]}));
-        const model=cx.AnnalsProduction.MODEL, submittedText=item.source.source.excerpt;
-        const requestBody=JSON.stringify(cx.AnnalsProduction.request(submittedText,[],historyContext.reference));
+        const model='gpt-4.1-mini-2025-04-14', submittedText=item.source.source.excerpt;
+        const responseText=JSON.stringify(completion({...item.raw,historyNarrative:proposed?[proposed]:[]},model));
+        const oldRequest=cx.AnnalsProduction.request(submittedText,[],historyContext.reference);
+        oldRequest.model=model;
+        delete oldRequest.reasoning;
+        const requestBody=JSON.stringify(oldRequest);
         const attempt={model,imageInputCount:0,historyContext,submittedText,historyRequestSha256:sha(requestBody)};
         item.files.set('ai-attempt-private.json',attempt);
         item.files.set('ai-response-private.json',{model,httpStatus:200,responseText,
@@ -280,6 +284,7 @@ test('routed one-shot assessment preserves ordinary recipe publication',()=>{
   assert.equal(f.events.length,0);
   const [request]=f.providerRequests;
   assert.equal(request.model,f.cx.AnnalsProduction.MODEL);
+  assert.deepEqual(request.reasoning,{effort:'none'});
   assert.equal(request.max_output_tokens,4000);
   assert.ok(request.text.format.schema.required.includes('destinationPlan'));
   assert.equal(request.input.length,3);

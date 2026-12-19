@@ -172,12 +172,12 @@ function annalsDestinationAssessmentSignature_(id,source,attempt,responseText,pl
 function annalsStoredDestinationAssessment_(folder,id,source,draft){
   if(draft.destinationPlan===undefined)return null;
   var attempt=annalsRead_(folder,'ai-attempt-private.json'), response=annalsRead_(folder,'ai-response-private.json');
-  if(!attempt||attempt.model!==AnnalsProduction.MODEL||
+  if(!attempt||!AnnalsProduction.knownAttemptModel(attempt.model)||
     !Number.isSafeInteger(attempt.imageInputCount)||attempt.imageInputCount<0||attempt.imageInputCount>3||
     !response||response.model!==attempt.model||response.httpStatus!==200||
     typeof response.responseText!=='string'||response.responseText.length>100000||
     !/^[a-f0-9]{64}$/.test(response.destinationAssessmentSignature))throw new Error('Missing destination assessment proof');
-  var parsed=AnnalsProduction.response(JSON.parse(response.responseText),attempt.imageInputCount>0,true);
+  var parsed=AnnalsProduction.response(JSON.parse(response.responseText),attempt.imageInputCount>0,true,attempt.model);
   var signature=annalsDestinationAssessmentSignature_(id,source,attempt,response.responseText,parsed.destinationPlan);
   if(signature!==response.destinationAssessmentSignature||
     AnnalsProduction.serial(parsed.destinationPlan)!==AnnalsProduction.serial(draft.destinationPlan))
@@ -486,12 +486,12 @@ function annalsHistoryAssessmentSignature_(id,source,attempt,responseText,propos
 function annalsHistoryStoredGeneration_(folder,id,source,proposal){
   var attempt=annalsRead_(folder,'ai-attempt-private.json'), response=annalsRead_(folder,'ai-response-private.json');
   var context=attempt&&attempt.historyContext, serial=AnnalsProduction.serial;
-  if(!context||attempt.model!==AnnalsProduction.MODEL||!Number.isSafeInteger(attempt.imageInputCount)||
+  if(!context||!AnnalsProduction.knownAttemptModel(attempt.model)||!Number.isSafeInteger(attempt.imageInputCount)||
      attempt.imageInputCount<0||attempt.imageInputCount>3||!response||response.model!==attempt.model||
      response.httpStatus!==200||typeof response.responseText!=='string'||response.responseText.length>100000||
      typeof response.historyAssessmentSignature!=='string'||!/^[a-f0-9]{64}$/.test(response.historyAssessmentSignature))return null;
   try{
-    var assessed=AnnalsProduction.response(JSON.parse(response.responseText),attempt.imageInputCount>0);
+    var assessed=AnnalsProduction.response(JSON.parse(response.responseText),attempt.imageInputCount>0,false,attempt.model);
     if(serial(assessed.historyNarrative)!==serial(proposal))return null;
     var signature=annalsHistoryAssessmentSignature_(id,source,attempt,response.responseText,assessed.historyNarrative);
     return signature===response.historyAssessmentSignature?

@@ -235,10 +235,10 @@ test('integrated private rule intake consumes only one existing reservation and 
     annalsRead_:(_,name)=>files.get(name)||null,annalsFile_:(_,name)=>files.get(name)||null,
     annalsWriteOnce_:(_,name,value)=>{assert.equal(files.has(name),false);files.set(name,value);},
     annalsConsentActive_:()=>true,annalsStandingPublicationActive_:()=>true,annalsAiSourceText_:v=>v.source.subject+'\n'+v.source.excerpt,
-    AnnalsProduction:{...Production,MODEL:'existing-test-model',reserve:(ledger,month)=>({...ledger,month,reservedCents:ledger.reservedCents+10})},
+    AnnalsProduction:{...Production,reserve:(ledger,month)=>({...ledger,month,reservedCents:ledger.reservedCents+10})},
     Utilities:{formatDate:()=> '2026-10'},annalsSpeakerIdentities_:()=>({'fictional@example.test':'marc'}),annalsHash_:()=> 'a'.repeat(64),
     annalsRecordAttemptOutcome_:()=>assert.fail('Unexpected failure'),
-    UrlFetchApp:{fetch:url=>{fetches++;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(url.includes('col-rules-versions')?{versions:[{...base,verified:true,effectiveAt:'2026-10-15T17:00:00Z'}]}:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(assessment())}]}]})};}}});
+    UrlFetchApp:{fetch:url=>{fetches++;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(url.includes('col-rules-versions')?{versions:[{...base,verified:true,effectiveAt:'2026-10-15T17:00:00Z'}]}:{model:Production.MODEL,status:'completed',output:[{type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify(assessment())}]}]})};}}});
   vm.runInContext(readFileSync(new URL('../scripts/annals/RulesProduction.gs',import.meta.url),'utf8'),context);
   context.annalsPublisherDispatchReady_=()=>true;
   context.annalsRulesReady_=()=>true;context.annalsRuleNotice_=(_,to,kind)=>{const name='rules-'+kind+'-notice-private.json';if(!files.has(name)){notices++;files.set(name,{state:'sent'});}};

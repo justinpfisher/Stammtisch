@@ -61,13 +61,14 @@ function fixture(ownerNoticeFails=false){
     },
     annalsAiSourceText_:s=>s.source.subject+'\n'+s.source.excerpt,
     annalsSpeakerIdentities_:()=>({[address]:'fish'}),
-    AnnalsProduction:{...ctx.AnnalsProduction,MODEL:'fictional-test-model',reserve:x=>x},
+    AnnalsProduction:{...ctx.AnnalsProduction,reserve:x=>x},
     UrlFetchApp:{fetch:url=>{
       calls.push(url);
       if(url.includes('col-rules-versions.json'))return{
         getResponseCode:()=>200,getContentText:()=>JSON.stringify({versions:[base]})};
       if(url.includes('/v1/responses'))return{
-        getResponseCode:()=>200,getContentText:()=>JSON.stringify(response)};
+        getResponseCode:()=>200,getContentText:()=>JSON.stringify({...response,model:ctx.AnnalsProduction.MODEL,
+          output:[{...response.output[0],role:'assistant',status:'completed'}]})};
       throw Error('Unexpected external request');
     }}
   });
@@ -150,7 +151,7 @@ test('explicit authored addenda enter implementation once without an AI call or 
 test('older spent response with two false targets uses exact addenda, preserves the old exception and spends nothing',()=>{
   const f=fixture(),read=f.ctx.annalsRead_;
   f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?addendum:read(folder,name);
-  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2'});
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2',model:'gpt-4.1-mini-2025-04-14'});
   f.written.set('col-base-version-private.json',base);
   f.written.set('ai-outcome-private.json',{reason:'invalid_response'});
   f.written.set('rules-invalid-response-owner-notice-private.json',{state:'sent'});
@@ -174,7 +175,7 @@ test('a saved ordinary response recovers exact wrapped source and canonical befo
   const f=fixture(),read=f.ctx.annalsRead_;
   const wrapped={...source,source:{...source.source,excerpt:'Please update the fictional total to\nexactly four points.'}};
   f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?wrapped:read(folder,name);
-  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2'});
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2',model:'gpt-4.1-mini-2025-04-14'});
   f.written.set('col-base-version-private.json',base);
   const fixed={...assessment,requestExcerpt:'Please update the fictional total to exactly four points.',
     changes:[{provision:'POINTS',after:'The fictional total is four points.',
@@ -191,8 +192,23 @@ test('a saved ordinary response recovers exact wrapped source and canonical befo
   assert.deepEqual(f.notices.map(n=>n.kind),['engineering-needed']);
 });
 
+test('a stored CoL response cannot change its reserved model or trigger another interpretation',()=>{
+  const f=fixture();
+  const model='gpt-4.1-mini-2025-04-14';
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2',model});
+  f.written.set('col-base-version-private.json',base);
+  f.written.set('ai-response-private.json',{purpose:'col_rule_request_v2',httpStatus:200,
+    model:f.ctx.AnnalsProduction.MODEL,responseText:JSON.stringify(response)});
+  assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
+  assert.equal(f.written.get('col-rule-outcome-private.json').code,'RULE_PROVIDER_PAYLOAD');
+  assert.equal(f.written.has('col-rule-request-private.json'),false);
+  assert.deepEqual(f.calls,[]);
+});
+
 test('the request contract supplies exact catalog keys and reserves comparison to the server',()=>{
-  const f=fixture(),schema=f.ctx.annalsRuleRequest_(source,base).text.format.schema;
+  const f=fixture(),request=f.ctx.annalsRuleRequest_(source,base),schema=request.text.format.schema;
+  assert.equal(request.model,'gpt-6-luna');
+  assert.equal(request.reasoning.effort,'none');
   const child=schema.properties.changes.items;
   assert.deepEqual(Array.from(child.required),['provision','after','sourceExcerpt']);
   assert.deepEqual(Array.from(child.properties.provision.enum),['POINTS']);
@@ -240,7 +256,7 @@ test('an interrupted response leaves a complete replacement with the owner witho
       'DIAMONDS','An invented protection.',
       'WINNING','An invented annual term.'].join('\n')}};
   f.ctx.annalsRead_=(folder,name)=>name==='source-private.json'?complete:read(folder,name);
-  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2'});
+  f.written.set('ai-attempt-private.json',{purpose:'col_rule_request_v2',model:'gpt-4.1-mini-2025-04-14'});
   f.written.set('col-base-version-private.json',base);
   assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
   assert.equal(f.ctx.annalsProcessRuleRequest_(messageId),false);
