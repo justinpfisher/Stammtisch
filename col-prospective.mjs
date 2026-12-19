@@ -132,7 +132,7 @@ function compareDraftRights(a,b){
   return a.at.localeCompare(b.at)||a.personKey.localeCompare(b.personKey);
 }
 
-export function annualRights(events,totals,seasonYear) {
+export function annualRights(events,totals,seasonYear,clubState=null) {
   assert(MEMBERS.every(id=>Number.isInteger(totals[id])),'Complete signed standings required');
   const relevant=events.filter(e=>e.seasonYear===seasonYear);
   const seen=new Set();
@@ -150,7 +150,14 @@ export function annualRights(events,totals,seasonYear) {
   }
   rights.sort(compareDraftRights);
   const scores=Object.values(totals),min=Math.min(...scores),max=Math.max(...scores);
-  return {rights,held,winners:MEMBERS.filter(id=>totals[id]===max),devil:MEMBERS.filter(id=>totals[id]===min),
+  const winners=MEMBERS.filter(id=>totals[id]===max);
+  const cutoff=januaryHandover(seasonYear+1);
+  const prizeRecipients=winners.map(memberId=>{
+    const passing=clubState?.memberPassings?.find(event=>event.memberId===memberId);
+    const deceased=passing&&(passing.diedAt?Date.parse(passing.diedAt)<=Date.parse(cutoff.utc):passing.diedOn<=cutoff.date);
+    return {memberId,beneficiary:deceased?'next_of_kin':'member'};
+  });
+  return {rights,held,winners,prizeRecipients,devil:MEMBERS.filter(id=>totals[id]===min),
     tiedOrder:MEMBERS.filter(id=>MEMBERS.some(other=>id!==other&&totals[id]===totals[other]))};
 }
 

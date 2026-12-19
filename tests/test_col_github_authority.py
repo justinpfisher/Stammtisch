@@ -111,6 +111,32 @@ class RuleAddendaTests(unittest.TestCase):
         self.assertEqual(held["ruleAwardHolds"],["drought_ending_owner:2026-05-15"])
         self.assertNotIn("ruleAwards",held)
 
+
+    def test_a_late_conflict_preserves_prior_award_and_unrelated_scores(self):
+        base, club = rule_fixture()
+        old = authority.apply_awarded_points(base,club)
+        old_award, = old["ruleAwards"]
+        for member in base["members"]:
+            if member["id"]=="matt":
+                member["picks"].append(dict(member["picks"][0],id="matt-8",pick=4,
+                    name="Newly verified earlier passing",actualDeathDate="2026-05-10",
+                    dateOfPassing="2026-05-12",points=2))
+                member["score"] += 2
+        computed = authority.apply_awarded_points(base,club)
+        self.assertNotIn("ruleAwards",computed)
+        result = authority.preserve_recorded_rule_awards(old, computed)
+        self.assertEqual(result["ruleAwards"],[old_award])
+        self.assertEqual(result["members"][0]["score"],7)
+        self.assertEqual(result["ruleAwardHolds"],["prior_rule_award_needs_correction:2026-05-15"])
+        self.assertEqual(authority.preserve_recorded_rule_awards(result,computed),result)
+        base["members"][0]["picks"].append(dict(base["members"][0]["picks"][0],id="matt-9",pick=5,
+            name="Later independently eligible passing",actualDeathDate="2026-06-15",
+            dateOfPassing="2026-06-15",points=3))
+        base["members"][0]["score"] += 3
+        later = authority.preserve_recorded_rule_awards(result,authority.apply_awarded_points(base,club))
+        self.assertEqual({a["pickId"]:a["points"] for a in later["ruleAwards"]},{"matt-3":2,"matt-9":21})
+        self.assertEqual(later["ruleAwardHolds"],result["ruleAwardHolds"])
+
     def test_member_age_is_added_to_the_correct_season_with_private_kin(self):
         base, club = rule_fixture()
         club["memberPassings"]=[{"memberId":"matt","diedOn":"2026-05-15","age":87}]

@@ -278,3 +278,11 @@ test('the first authenticated member passing closes new and unfinished redrafts'
   assert.throws(()=>applyDraftAction(previous,{id:'action-after-member-passing',stage:1,type:'advance'},state),/redraft ended/);
   assert.equal(previous.stage,1);
 });
+
+test('a winning member who died before Renewal has a private next-of-kin entitlement',()=>{
+  const state=club();
+  state.memberPassings=[{memberId:'matt',diedOn:'2026-12-20',age:87}];
+  const result=annualRights([], {...zero(),matt:96,fish:70},2026,state);
+  assert.deepEqual(result.winners,['matt']);
+  assert.deepEqual(result.prizeRecipients,[{memberId:'matt',beneficiary:'next_of_kin'}]);
+});

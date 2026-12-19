@@ -315,3 +315,29 @@ def apply_awarded_points(data,club):
         if member["id"] in touched:
             member["score"]=sum(p["points"] for p in member["picks"] if p["counted"])+additive.get(member["id"],0)
     return out
+
+def preserve_recorded_rule_awards(existing, proposed):
+    """Keep only affected older adjustments in custody when chronology changes."""
+    previous = existing.get("ruleAwards", [])
+    current = {award["id"]: award for award in proposed.get("ruleAwards", [])}
+    differences = [award for award in previous if current.get(award["id"]) != award]
+    if not differences:
+        return proposed
+    # No late verification can silently undo an already published award or
+    # award the same part of the older drought to another selection.
+    holds = set(proposed.get("ruleAwardHolds", []))
+    for award in differences:
+        if award["kind"] == "drought":
+            start, end = award["startedAfter"], award["endedOn"]
+            current = {key: candidate for key, candidate in current.items()
+                       if candidate["kind"] != "drought" or not (
+                           candidate["startedAfter"] < end and candidate["endedOn"] > start)}
+        current[award["id"]] = award
+        holds.add("prior_rule_award_needs_correction:" + award["endedOn"])
+    result = copy.deepcopy(proposed)
+    result["ruleAwards"] = sorted(current.values(), key=lambda award: (award["endedOn"], award["id"]))
+    result["ruleAwardHolds"] = sorted(holds)
+    additive = award_points(result)
+    for member in result["members"]:
+        member["score"] = sum(p["points"] for p in member["picks"] if p["counted"]) + additive.get(member["id"], 0)
+    return result

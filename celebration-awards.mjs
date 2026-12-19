@@ -117,8 +117,7 @@ export function openDroughtBonus(data, now = new Date()) {
     return null;
   const activeYear = competitionYearAt(now.toISOString().replace(/\.\d{3}Z$/,'Z'));
   if (activeYear !== null && activeYear !== data.year) return null;
-  const current = new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',
-    timeZone:'America/Toronto'}).format(now);
+  const current = torontoDateAtInstant(now.getTime());
   const dryDays = Math.max(0,daysBetween(progress.since,current)-1);
   return {dryDays, thresholdDays:progress.thresholdDays, points:Math.max(0,dryDays-progress.thresholdDays+1)};
 }

@@ -296,8 +296,8 @@ def postyear_changes_only_new_deaths(existing, proposed, corrections):
     edits to the prior season. The prospective Node calculation checks each event's
     exact competition year and allocation before the workflow can commit it.
     """
-    expected = authority.apply_awarded_points(existing, corrections)
-    corrected = authority.apply_awarded_points(proposed, corrections)
+    expected = authority.preserve_recorded_rule_awards(existing, authority.apply_awarded_points(existing, corrections))
+    corrected = authority.preserve_recorded_rule_awards(existing, authority.apply_awarded_points(proposed, corrections))
     events = list(newly_reported_deaths(existing, proposed))
     if not events:
         return public_material(corrected) == public_material(expected)
@@ -319,7 +319,7 @@ def postyear_changes_only_new_deaths(existing, proposed, corrections):
         member["score"] = sum(p["points"] for p in kept if p.get("counted"))
     # Restore the corresponding additive award projection after stripping
     # genuinely new events from the candidate for this comparison.
-    stripped = authority.apply_awarded_points(stripped, corrections)
+    stripped = authority.preserve_recorded_rule_awards(existing, authority.apply_awarded_points(stripped, corrections))
     return public_material(stripped) == public_material(expected)
 
 def prepare(workbook, existing, confirmations, checked_at, allow_research=True, corrections=None, researcher=None):
@@ -450,10 +450,7 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
         candidate = importer.import_data(None, checked_at, combined, sheets=sheets)
     # Always reapply committed GitHub corrections, so later routine Sheet
     # imports cannot restore an older point allocation or leaderboard total.
-    candidate = authority.apply_awarded_points(candidate, corrections)
-    current_awards = {award["id"]: award for award in candidate.get("ruleAwards", [])}
-    if any(current_awards.get(award["id"]) != award for award in existing.get("ruleAwards", [])):
-        raise ValueError("An existing Club rule award requires a reviewed correction")
+    candidate = authority.preserve_recorded_rule_awards(existing, authority.apply_awarded_points(candidate, corrections))
     # The Sheet's display date can enter January while the adopted scoring
     # season remains open until the third Friday at 8 p.m. Keep that ordinary
     # scoring path, but admit only independently checked death-row changes
@@ -520,7 +517,6 @@ def failure_code(exc):
         ("Post-year scoring boundary requires qualified transition", "season_boundary_review"),
         ("New pool season requires review", "season_review"),
         ("Annual redraft ended", "roster_frozen_after_member_passing"),
-        ("An existing Club rule award", "prior_rule_award_needs_correction"),
         ("Spreadsheet snapshot date regressed or is missing", "snapshot_date_regressed"),
         ("Spreadsheet snapshot date is in the future", "future_snapshot_date"),
     )
