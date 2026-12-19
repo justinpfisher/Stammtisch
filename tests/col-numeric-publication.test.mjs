@@ -9,10 +9,15 @@ import {attestationBytes,ACTIVATION_DOMAIN,buildNumericPayload,sha256,
   signNumericRelease} from '../col-numeric-adapter.mjs';
 import {verifyNumericTrust,verifyNumericViewerRun,verifyIndependentSource,
   numericDispatchBundle,prepareNumericPublication} from '../scripts/col-numeric-publication.mjs';
+import {ruleAwardPoints} from '../col-club-state.mjs';
 import {observeNumericSite} from '../scripts/col-numeric-live-witness.mjs';
 
 const ROOT=path.resolve(fileURLToPath(new URL('../',import.meta.url)));
-const baseline=JSON.parse(await readFile(path.join(ROOT,'data/celebration.json'),'utf8'));
+const publishedRegister=JSON.parse(await readFile(path.join(ROOT,'data/celebration.json'),'utf8'));
+// These legacy activation fixtures contain only source-row points.
+const {ruleAwards,ruleAwardHolds,droughtProgress,...baseline}=publishedRegister;
+const rulePoints=ruleAwardPoints(publishedRegister);
+for (const member of baseline.members) member.score-=rulePoints.get(member.id)??0;
 const clubState=JSON.parse(await readFile(path.join(ROOT,'data/col-club-state.json'),'utf8'));
 const now=new Date('2026-10-23T12:00:00.000Z'),commit='b'.repeat(40);
 const behavior='f'.repeat(64),source='a'.repeat(64);

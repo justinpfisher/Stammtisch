@@ -4,6 +4,7 @@ The original workbook stays in memory. Only counts, hashes and test outcomes
 leave this process. A calculation regression does not authenticate a member,
 finalize a draft, verify a new death or authorize a release.
 """
+import copy
 import hashlib
 import importlib.util
 import json
@@ -33,6 +34,16 @@ def allocations(data):
             for p in m["picks"]]} for m in data["members"]]}
 
 
+def source_baseline(published, confirmations, sync):
+    """Apply reviewed provenance and compare the counted Sheet points."""
+    baseline = copy.deepcopy(published)
+    sync.importer.apply_confirmations(baseline, confirmations)
+    additional = sync.authority.award_points(baseline)
+    for member in baseline["members"]:
+        member["score"] -= additional.get(member["id"], 0)
+    return baseline
+
+
 def main():
     observer = load("observe-col-source.py", "prospective_source_observer")
     sync = load("sync-celebration-sheet.py", "prospective_source_importer")
@@ -54,7 +65,7 @@ def main():
     current = json.loads((ROOT / "data/celebration.json").read_text(encoding="utf8"))
     imported = sync.importer.import_data(None, source["observedAt"], confirmations,
                                         sheets=sync.sheets_api_cells(captured[0]))
-    if allocations(imported) != allocations(current):
+    if allocations(imported) != allocations(source_baseline(current, confirmations, sync)):
         raise ValueError("Authoritative source changed; preserve baseline")
     # All source cells remain in memory; no raw workbook, event, email or
     # credentials are serialized, logged or made into an artifact.

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ageAt, basePoints, multiplierFor, selectionValue, rankedMembers, matchesPick, groupedCommemorations, escapeHtml, pickMarkup, mountCelebration, reconciledClubResults, torontoDayKey, latestPassingInterval, seasonPassingIntervals, chronologyData, passingTiming } from '../celebration.mjs';
 import { awardEvents } from '../celebration-awards.mjs';
+import { ruleAwardPoints } from '../col-club-state.mjs';
 
 const data = JSON.parse(readFileSync(new URL('../data/celebration.json', import.meta.url), 'utf8'));
 
@@ -49,9 +50,11 @@ test('age changes on the birthday and uses the passing date when supplied', () =
 test('all imported entries reconcile to recorded standings without awarding uncounted values', () => {
   assert.equal(data.members.length, 6);
   assert.ok(data.members.reduce((sum, member) => sum + member.picks.length, 0) >= 300);
+  const bonuses = ruleAwardPoints(data);
   for (const member of data.members) {
     assert.equal(member.picks.filter(pick => typeof pick.pick === 'number').length, 50);
-    assert.equal(member.picks.filter(pick => pick.counted).reduce((sum, pick) => sum + pick.points, 0), member.score);
+    const counted = member.picks.filter(pick => pick.counted).reduce((sum, pick) => sum + pick.points, 0);
+    assert.equal(counted + (bonuses.get(member.id) ?? 0), member.score);
   }
   const ranked = rankedMembers(data.members);
   assert.equal(ranked[0].rank, 1);
