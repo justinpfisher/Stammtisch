@@ -18,7 +18,7 @@ test('official rules display exactly the verified source-renderer output',()=>{
   assert.doesNotMatch(rendered,/<pre|jerome-verbatim-text/);
   assert.match(rendered,/<ul class="jerome-bullet-list">/);
   assert.match(rendered,/<ol class="jerome-numbered-list">/);
-  assert.equal((rendered.match(/<details class="rule-topic">/g)||[]).length,7);
+  assert.equal((rendered.match(/<details class="rule-topic">/g)||[]).length,9);
 });
 
 test('verbatim presentation keeps accessible headings, disclosure controls and wrapping text',()=>{
@@ -28,6 +28,8 @@ test('verbatim presentation keeps accessible headings, disclosure controls and w
   assert.ok(rendered.includes('<li><p>You can’t steal a Diamond.</p></li>'));
   assert.ok(rendered.includes('If your celebrity dies at 101 or older, you lose one point for every year over 100.'));
   assert.ok(rendered.includes('Birthday Buffet is based on when the death is reported in our group chat (not date of death.)'));
+  assert.match(rendered,/<details class="rule-topic"><summary>DROUGHT/);
+  assert.match(rendered,/<details class="rule-topic"><summary>WHEN WE DIE/);
   assert.match(page,/Earlier signed editions and revisions/);
 });
 

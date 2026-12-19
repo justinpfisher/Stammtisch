@@ -1,8 +1,8 @@
 /* Static, source-preserving presentation of Jerome's Celebration of Life rules. */
 import {readFileSync,writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-export const HEADINGS=Object.freeze(['CELEBRATION OF LIFE POOL','POINTS','DIAMONDS','STEALS & PROTECTIONS','STEAL','PROTECTION','BIRTHDAY BUFFET','BIRTHDAYS','WINNING','ANNUAL DRAFT','ORDER OF BUSINESS','1. WINNER DECLARED','2. PROTECTIONS','3. STEALS','4. DEVIL’S SHARE','5. JETTISONS','6. DRAFT','ORDER','7. CORONATION OF DIAMONDS']);
-const GROUPS=new Set(['POINTS','DIAMONDS','STEALS & PROTECTIONS','BIRTHDAY BUFFET','BIRTHDAYS','WINNING','ANNUAL DRAFT']);
+export const HEADINGS=Object.freeze(['CELEBRATION OF LIFE POOL','POINTS','DIAMONDS','STEALS & PROTECTIONS','STEAL','PROTECTION','BIRTHDAY BUFFET','BIRTHDAYS','WINNING','ANNUAL DRAFT','ORDER OF BUSINESS','1. WINNER DECLARED','2. PROTECTIONS','3. STEALS','4. DEVIL’S SHARE','5. JETTISONS','6. DRAFT','ORDER','7. CORONATION OF DIAMONDS','DROUGHT','WHEN WE DIE']);
+const GROUPS=new Set(['POINTS','DIAMONDS','STEALS & PROTECTIONS','BIRTHDAY BUFFET','BIRTHDAYS','WINNING','ANNUAL DRAFT','DROUGHT','WHEN WE DIE']);
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export function sections(raw){

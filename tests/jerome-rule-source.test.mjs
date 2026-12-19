@@ -6,11 +6,13 @@ import {sections,renderRules,replaceRules,HEADINGS} from '../scripts/render-jero
 const source=readFileSync(new URL('../data/col-jerome-rules.txt',import.meta.url),'utf8').replace(/\r\n/g,'\n');
 
 test('member-authored source is complete, structured, and contains no private mail wrapper',()=>{
-  assert.equal(source.length,3916);
+  const original = source.split('\nDROUGHT\n')[0].trimEnd()+'\n';
+  assert.equal(original.length,3916);
   assert.ok(source.startsWith('CELEBRATION OF LIFE POOL\n'));
-  assert.ok(source.endsWith('they move to the #50 spot on your list.\n'));
-  assert.equal(sections(source).length,19);
-  assert.equal(HEADINGS.length,19);
+  assert.ok(original.endsWith('they move to the #50 spot on your list.\n'));
+  assert.ok(source.endsWith('dead wins the annual contest, the prize is given to the next of kin.\n'));
+  assert.equal(sections(source).length,21);
+  assert.equal(HEADINGS.length,21);
   assert.equal(sections(source).map(x=>x.heading+'\n'+x.text).join('\n'),source);
   assert.doesNotMatch(source,/Hello friends and AI colleagues|Here are the complete updated rules|jeromesimpson@gmail.com|private_review_required|sourceId/);
   assert.match(source,/Devli’s Share/);
@@ -19,7 +21,7 @@ test('member-authored source is complete, structured, and contains no private ma
 
 test('semantic HTML displays original headings, paragraphs, bullets and seven draft stages',()=>{
   const markup=renderRules(source);
-  assert.equal((markup.match(/<details class="rule-topic">/g)||[]).length,7);
+  assert.equal((markup.match(/<details class="rule-topic">/g)||[]).length,9);
   assert.equal((markup.match(/<ul class="jerome-bullet-list">/g)||[]).length,6);
   assert.equal((markup.match(/<ol class="jerome-numbered-list">/g)||[]).length,2);
   assert.equal((markup.match(/<li>/g)||[]).length,24);
