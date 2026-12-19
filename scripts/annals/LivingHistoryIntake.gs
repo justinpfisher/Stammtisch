@@ -69,13 +69,13 @@ var AnnalsLivingHistory=(function(){
 
   function assemblyChange(op,source,edition,separate){
     if(!originalClaims([op],source))return null;
-    var body=authoredBody(source.source.excerpt);
-    if(separate)body=body.replace(separate.excerpt,'');
+    var authored=authoredBody(source.source.excerpt);
+    var body=separate?authored.replace(separate.excerpt,''):authored;
     var paragraphs=(op.field==='subject'?source.source.subject:body).split(/\r?\n[ \t]*\r?\n/);
     var block=paragraphs.filter(function(paragraph){return paragraph.includes(op.span);});
     if(block.length!==1)return null;
     var context=source.source.subject+'\n'+block[0];
-    if(/\b(?:unconfirmed|not (?:confirmed|decided|final|settled|going ahead)|no longer|did not go ahead|scratch that|propos(?:als?|e|ed) only)\b/i.test(body))return null;
+    if(/\b(?:unconfirmed|not (?:confirmed|decided|final|settled|going ahead)|no longer|did not go ahead|scratch that|propos(?:als?|e|ed) only)\b/i.test(authored))return null;
     if(/\b(?:should|could|might|maybe|propos(?:als?|e|ed)|suggest(?:ions?|ed)?|only (?:an? )?ideas?|not (?:confirmed|decided|final|settled|going ahead)|would|undecided|if|whether|tentative|last (?:year|winter|February)|no longer|did not go ahead)\b|\?/i.test(context))return null;
     var years=context.match(/\b(?:19|20)\d\d\b/g)||[];
     if(years.some(function(year){return year!==edition;}))return null;
@@ -353,7 +353,10 @@ function annalsAssemblySeparateText_(source,draft,plan,assemblyOps){
     at>0&&!/\r?\n[ \t]*\r?\n[ \t]*$/.test(body.slice(0,at))||
     body.slice(at+evidence.length).trim()&&!/^[ \t]*\r?\n[ \t]*\r?\n/.test(body.slice(at+evidence.length))||
     assemblyOps.some(function(op){return evidence.includes(op.span)||op.span.includes(evidence);})||
-    /\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game|Friday dinner|Saturday breakfast|Saturday dinner|Sunday breakfast)\b/i.test(evidence))return null;
+    /\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game|Friday dinner|Saturday breakfast|Saturday dinner|Sunday breakfast)\b/i.test(evidence)||
+    /^(?:that|this|it|the (?:decision|assignment|proposal))\b[^.!?]*(?:not confirmed|not final|no longer|has changed|was a proposal)/i.test(evidence)||
+    /\b(?:gentlemen.s assembly|annual assembly)\b/i.test(source.source.subject)&&
+      /\b(?:snacks?|refreshments|leftovers?|programme|running order|customs?|presentations?|PowerPoint|meal assignments?)\b/i.test(evidence))return null;
   var title=typeof draft.title==='string'&&draft.title&&evidence.includes(draft.title)?draft.title:'';
   if(!title&&!['miscellany','quotation'].includes(draft.category)){
     title=evidence.split(/\r?\n/)[0].split(/[.!?](?:\s|$)/)[0].trim();

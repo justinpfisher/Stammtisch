@@ -384,13 +384,14 @@ test('a separately supported recipe survives an Assembly update in the same emai
 
 test('forwarded recipe paragraphs and a second meal cannot become mixed Annals copy',()=>{
   for(const evidence of ['Forwarded drink recipe\n1 oz fixture ingredient\nStir the fixture drink.',
-    'Marc will cook Saturday dinner.']){
+    'Marc will cook Saturday dinner.','Snack arrangements are popcorn and pretzels.','That is not confirmed.']){
     const f=destinationFixture(), span='Ken will cook Friday dinner.';
     const header=evidence.startsWith('Forwarded')?'\n\n----- Forwarded message -----\nFrom: sender@example.test\n':'';
     const body=span+header+'\n\n'+evidence;
-    const item=f.draft(body,{category:'miscellany',annals:true,annalsEvidence:evidence,
+    const item=f.draft(body,{subject:'The 2027 Annual Assembly',category:'miscellany',annals:true,annalsEvidence:evidence,
       integrations:[assemblyUpdate('friday-dinner',span)]});
     f.route(item);
+    if(evidence==='That is not confirmed.')assert.equal(f.events.length,0);
     if(f.events.length){f.serveNext();f.tick();f.route(item);}
     assert.equal(f.calls.annals,0);
     assert.equal(f.calls.annalsProjection,undefined);
