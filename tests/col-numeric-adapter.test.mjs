@@ -6,7 +6,7 @@ import {attestationBytes,ACTION_DOMAIN,DEATH_DOMAIN,ACTIVATION_DOMAIN,VIEWER_ROW
   signNumericRelease,verifyNumericRelease,verifyMemberAction,sha256} from '../col-numeric-adapter.mjs';
 import {prospectiveBehaviorDigest} from '../scripts/annals/RulesRelease.mjs';
 import {verifyNumericSiteRelease} from '../col-numeric-reader.mjs';
-import {celebrityKey} from '../col-club-state.mjs';
+import {celebrityKey,ruleAwardPoints} from '../col-club-state.mjs';
 import {ageAt,basePoints} from '../celebration-rules.mjs';
 import {migrateBaseline} from '../col-prospective.mjs';
 import {numericBaselineProjection} from '../col-numeric-baseline.mjs';
@@ -26,7 +26,11 @@ const qualification={kind:'col-prospective-calculation-qualification-v1',impleme
   sourceObservation:observation,sourceAllocationMatch:true,regressionPassed:true,signedRelease:false,
   qualification:'source-matched-candidate-calculation-only'};
 const clubState=JSON.parse(await readFile(new URL('../data/col-club-state.json',import.meta.url)));
-const baseline=JSON.parse(await readFile(new URL('../data/celebration.json',import.meta.url)));
+const publishedRegister=JSON.parse(await readFile(new URL('../data/celebration.json',import.meta.url)));
+// These legacy activation fixtures contain only source-row points.
+const {ruleAwards,ruleAwardHolds,droughtProgress,...baseline}=publishedRegister;
+const rulePoints=ruleAwardPoints(publishedRegister);
+for (const member of baseline.members) member.score-=rulePoints.get(member.id)??0;
 const activationPayload={schemaVersion:1,activationId:'activation-000001',effectiveAt:'2026-10-23T11:56:00.000Z',
   implementationCommit:observation.implementationCommit,sourceDigest:observation.sourceDigest,behaviorDigest:'f'.repeat(64),
   viewerQualificationDigest:sha256(qualification),issuedAt:'2026-10-23T11:56:00.000Z'};

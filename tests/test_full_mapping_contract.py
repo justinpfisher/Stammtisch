@@ -18,6 +18,7 @@ sync = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sync)
 PUBLIC = json.loads((ROOT / "data/celebration.json").read_text(encoding="utf-8"))
 CONFIRMATIONS = json.loads((ROOT / "data/celebration-confirmations.json").read_text(encoding="utf-8"))
+observer = sync.load_module("qualify-col-prospective.py", "prospective_source_qualification")
 REF = dt.date(1899, 12, 30)
 
 
@@ -29,6 +30,10 @@ def cell(value=None, formula=None):
     return {"value": value, "formula": formula}
 
 
+def sheet_score(member):
+    return sum(pick["points"] for pick in member["picks"] if pick["counted"])
+
+
 def public_as_sheet_cells():
     """Create a complete and repeatable 301-entry sheet mapping fixture."""
     board = {"A1": cell(PUBLIC["year"])}
@@ -37,7 +42,7 @@ def public_as_sheet_cells():
         source = {
             "A1": cell(serial(PUBLIC["asOf"])),
             "B1": cell(member["name"]),
-            "E1": cell(member["score"], "SUM(" + ",".join(
+            "E1": cell(sheet_score(member), "SUM(" + ",".join(
                 "E" + str(p["sourceRow"]) for p in member["picks"] if p["counted"]
             ) + ")"),
         }
@@ -52,7 +57,7 @@ def public_as_sheet_cells():
             source[f"E{row}"] = cell(pick["points"], pick["pointsFormula"])
             if isinstance(pick["pick"], int):
                 board[f"{'BCDEFG'[i]}{pick['pick']+2}"] = cell(pick["sourceName"])
-        board[f"{'BCDEFG'[i]}2"] = cell(member["score"], f"{member['id']}!E1")
+        board[f"{'BCDEFG'[i]}2"] = cell(sheet_score(member), f"{member['id']}!E1")
         sheets[member["id"]] = source
     for row, distinction in enumerate(PUBLIC["distinctions"], 2):
         sheets["buttons"][f"A{row}"] = cell(distinction["name"])
@@ -109,7 +114,7 @@ class FullMappingContractTests(unittest.TestCase):
         self.assertEqual(sum(len(m["picks"]) for m in result["members"]), 301)
         for expected, actual in zip(PUBLIC["members"], result["members"]):
             self.assertEqual((actual["id"], actual["score"], actual["name"]),
-                             (expected["id"], expected["score"], expected["name"]))
+                             (expected["id"], sheet_score(expected), expected["name"]))
             self.assertEqual(len([p for p in actual["picks"] if isinstance(p["pick"], int)]), 50)
             self.assertEqual(len(set(p["pick"] for p in actual["picks"] if isinstance(p["pick"], int))), 50)
             for old, pick in zip(expected["picks"], actual["picks"]):
@@ -118,6 +123,28 @@ class FullMappingContractTests(unittest.TestCase):
                     self.assertEqual(pick[key], old[key], f"{expected['id']} {pick['id']} {key}")
             self.assertEqual(actual["score"],
                              sum(p["points"] for p in actual["picks"] if p["counted"]))
+
+    def test_observer_checks_sheet_points_separately_from_the_published_bonus(self):
+        cells = sync.sheets_api_cells(to_api(public_as_sheet_cells()))
+        imported = sync.importer.import_data(None, PUBLIC["capturedAt"], CONFIRMATIONS, sheets=cells)
+        candidate = copy.deepcopy(imported)
+        member = candidate["members"][0]
+        candidate["ruleAwards"] = [{
+            "id": f"member-passing:{member['id']}", "kind": "member_passing",
+            "memberId": member["id"], "beneficiary": "next_of_kin",
+            "endedOn": "2026-12-18", "points": 24,
+        }]
+        member["score"] += 24
+        self.assertNotEqual(observer.allocations(candidate), observer.allocations(imported))
+        for published in (PUBLIC, candidate):
+            with self.subTest(has_bonus=bool(published.get("ruleAwards"))):
+                baseline = observer.source_baseline(published, CONFIRMATIONS, sync)
+                self.assertEqual(observer.allocations(imported), observer.allocations(baseline))
+                changed = copy.deepcopy(imported)
+                pick = next(p for p in changed["members"][0]["picks"] if p["counted"])
+                pick["points"] += 1
+                changed["members"][0]["score"] += 1
+                self.assertNotEqual(observer.allocations(changed), observer.allocations(baseline))
 
     def test_duplicate_position_fails_closed_even_with_fifty_rows(self):
         sheets = public_as_sheet_cells()
@@ -155,7 +182,7 @@ class FullMappingContractTests(unittest.TestCase):
         self.assertTrue(pick["counted"])
         self.assertEqual(pick["dateOfPassing"], "2026-08-25")
         self.assertEqual(pick["points"], 20)
-        self.assertEqual(jamie["score"], PUBLIC["members"][-1]["score"])
+        self.assertEqual(jamie["score"], sheet_score(PUBLIC["members"][-1]))
 
         without_confirmation = [
             c for c in CONFIRMATIONS if not (
@@ -182,7 +209,7 @@ class FullMappingContractTests(unittest.TestCase):
             "E" + str(p["sourceRow"]) for p in PUBLIC["members"][2]["picks"]
             if p["counted"] and p["id"] != eva["id"]
         ) + ")"
-        sheets["jerome"]["E1"]["value"] = PUBLIC["members"][2]["score"] - eva["points"]
+        sheets["jerome"]["E1"]["value"] = sheet_score(PUBLIC["members"][2]) - eva["points"]
         sheets["LEADERBOARD"]["D2"]["value"] = sheets["jerome"]["E1"]["value"]
         with self.assertRaisesRegex(ValueError, "Previously published club passing"):
             sync.prepare(to_api(sheets), PUBLIC, CONFIRMATIONS, PUBLIC["capturedAt"],
@@ -194,7 +221,7 @@ class FullMappingContractTests(unittest.TestCase):
         sheets["jerome"][f"E{eva['sourceRow']}"]["value"] = 2
         # Deliberately corrupt both the member total and leaderboard together.
         # A basic "totals reconcile" check would otherwise accept the typo.
-        sheets["jerome"]["E1"]["value"] = PUBLIC["members"][2]["score"] + 4
+        sheets["jerome"]["E1"]["value"] = sheet_score(PUBLIC["members"][2]) + 4
         sheets["LEADERBOARD"]["D2"]["value"] = sheets["jerome"]["E1"]["value"]
         with self.assertRaisesRegex(ValueError, "Verified passing points disagree"):
             sync.prepare(to_api(sheets), PUBLIC, CONFIRMATIONS, PUBLIC["capturedAt"],
@@ -295,8 +322,8 @@ class FullMappingContractTests(unittest.TestCase):
         source[f"E{pick['sourceRow']}"]["value"] = points
         formula = source["E1"]["formula"].rstrip(")")
         source["E1"]["formula"] = formula + f",E{pick['sourceRow']})"
-        source["E1"]["value"] = member["score"] + points
-        sheets["LEADERBOARD"][f"{'BCDEFG'[0]}2"]["value"] = member["score"] + points
+        source["E1"]["value"] = sheet_score(member) + points
+        sheets["LEADERBOARD"][f"{'BCDEFG'[0]}2"]["value"] = sheet_score(member) + points
         for other in sync.importer.MEMBERS:
             sheets[other]["A1"]["value"] = serial(died_on)
         evidence = {"actualDeathDate":died_on, "sourceUrl":"https://example.test/obituary",
