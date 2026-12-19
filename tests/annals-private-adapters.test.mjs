@@ -395,7 +395,7 @@ test('a verified staged release resumes its unreserved notice after the root mov
   const receiptName='col-v3-live-private.json';
   const requestName='col-rule-request-private.json';
   let canSend=true;
-  Object.assign(h.c,{annalsRuleDigest_:value=>JSON.stringify(value),
+  Object.assign(h.c,{annalsRuleDigest_:value=>createHash('sha256').update(JSON.stringify(value)).digest('hex'),
     annalsConsentActive_:()=>canSend,annalsStandingPublicationActive_:()=>true,
     annalsHistoricOldestSource_:()=>false,annalsRuleExecutionReady_:()=>false});
   h.put(h.folder,'source-private.json',source);
@@ -407,7 +407,7 @@ test('a verified staged release resumes its unreserved notice after the root mov
     save(folder,name,value);
   };
   const finish=()=>h.c.annalsFinishVerifiedStagedRule_(id,clone(pending),{
-    folder:h.folder,request:clone(h.get(h.folder,requestName))
+    folder:h.folder,source,request:clone(h.get(h.folder,requestName))
   },operation,view,publishedAt);
   assert.throws(finish,/Interrupted private item save/);
   const firstProof=clone(h.get(h.folder,receiptName));
@@ -431,6 +431,13 @@ test('a verified staged release resumes its unreserved notice after the root mov
   h.put(h.folder,receiptName,{...firstProof,completionNotice:undefined});
   assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'old witness cannot start new mail');
   h.put(h.folder,receiptName,firstProof);
+  h.put(h.folder,'source-private.json',{...source,source:{...source.source,sender:'unrelated@example.test'}});
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'changed source cannot send to another recipient');
+  h.put(h.folder,'source-private.json',source);
+  const activeRequest=clone(h.get(h.folder,requestName));
+  h.put(h.folder,requestName,{...activeRequest,member:'fictional-unrelated-member'});
+  assert.equal(h.c.annalsScheduledRuleCheck_(id),false,'changed request cannot use the old receipt');
+  h.put(h.folder,requestName,activeRequest);
   canSend=false;
   assert.throws(()=>h.c.annalsScheduledRuleCheck_(id),/Current authenticated private request and permissions required/);
   assert.equal(h.sent.length,0);

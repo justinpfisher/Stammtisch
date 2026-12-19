@@ -14,7 +14,7 @@ const clone=structuredClone,read=p=>readFileSync(new URL('../'+p,import.meta.url
 const id='a'.repeat(64),otherId='b'.repeat(64),commit='c'.repeat(40),behavior='d'.repeat(64),sourceDigest='e'.repeat(64);
 const t0='2026-10-17T17:00:00.000Z',t1='2026-10-17T17:01:00.000Z',t2='2026-10-17T17:02:00.000Z',t3='2026-10-17T17:03:00.000Z',late='2026-10-17T17:46:00.000Z';
 const key='fictional-acceptance-signing-key-not-a-production-secret';
-const source={rulesAuthorityVersion:2,rulesActivationEligible:false,senderAuthenticated:true,aiConsentActive:true,autoConsentAtReceipt:true,protectiveRoute:'col_proposal',
+const source={sourceId:id,rulesAuthorityVersion:2,rulesActivationEligible:false,senderAuthenticated:true,aiConsentActive:true,autoConsentAtReceipt:true,protectiveRoute:'col_proposal',
   source:{sender:'fictional-member@example.invalid',receivedAt:'2026-10-16T12:00:00.000Z',subject:'CoL rule refinement.',
     excerpt:'Whoever had the oldest death in the year gets a steal. This is effective immediately',sourceTruncated:false,subjectTruncated:false,excerptTruncated:false}};
 const paths=['data/col-rules-register.json','data/col-rules-versions.json','docs/celebration-of-life-rules.md','celebration.html','col-revisions.html'];

@@ -849,15 +849,16 @@ function annalsReconcileStagedRule_(id,pending){
 // Finish private state only after the exact independent hosted witness above.
 // Keep the original witness clock if a prior save was interrupted.
 function annalsFinishVerifiedStagedRule_(id,pending,privateData,operation,view,publishedAt){
-  var folder=privateData.folder,request=privateData.request;
-  if(request.id!==pending.revisionId||request.id!=='col-'+id.slice(0,24))return false;
+  var folder=privateData.folder,source=privateData.source,request=privateData.request;
+  if(source.sourceId!==id||request.id!==pending.revisionId||request.id!=='col-'+id.slice(0,24))return false;
+  request=Object.assign({},request,{state:'active',publishedAt:publishedAt,effectiveAt:publishedAt});
   var saved=annalsRead_(folder,'col-v3-live-private.json');
   var receipt={state:'verified_live',sourceId:id,revisionId:request.id,candidateDigest:operation.candidateDigest,
     snapshotDigest:operation.confirmation.snapshotDigest,observedAt:view.observedAt,publishedAt:publishedAt,
-    verifiedAt:saved?saved.verifiedAt:new Date().toISOString(),completionNotice:true};
+    verifiedAt:saved?saved.verifiedAt:new Date().toISOString(),completionNotice:true,
+    sourceDigest:annalsRuleDigest_(source),requestDigest:annalsRuleDigest_(request)};
   if(saved&&annalsRuleDigest_(saved)!==annalsRuleDigest_(receipt))return false;
   if(!saved)annalsWriteOnce_(folder,'col-v3-live-private.json',receipt);
-  request.state='active';request.publishedAt=publishedAt;request.effectiveAt=publishedAt;
   annalsSavePrivate_(folder,'col-rule-request-private.json',request);
   pending.state='verified_live';pending.verifiedAt=receipt.verifiedAt;
   annalsSavePrivate_(annalsRoot_(),'col-release-pending-private.json',pending);
@@ -876,7 +877,8 @@ function annalsSendVerifiedStagedRuleNotice_(folder,id,request){
     receipt.publishedAt!==request.publishedAt||receipt.publishedAt!==request.effectiveAt||
     !/^[a-f0-9]{64}$/.test(receipt.candidateDigest||'')||!/^[a-f0-9]{64}$/.test(receipt.snapshotDigest||''))return false;
   var current=annalsRuleFreshSource_(id);
-  if(current.source.sourceId!==id)return false;
+  if(current.source.sourceId!==id||receipt.sourceDigest!==annalsRuleDigest_(current.source)||
+    !current.request||receipt.requestDigest!==annalsRuleDigest_(current.request))return false;
   return annalsRuleNotice_(folder,current.source.source.sender,'v3-verified',
     'Your CoL rule revision has passed independent hosted readback. Version '+request.id+
     ' is available at https://stammtischbrewery.com/col-rules-version.html?version='+request.id);
