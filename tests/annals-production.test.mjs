@@ -869,6 +869,25 @@ test('an authenticated recipe reaches exact signed live content and resumes the 
   assert.equal(mail.length,1);
 });
 
+test('a verified mixed Assembly contribution reserves one combined confirmation',()=>{
+  const x=mock(), id='7'.repeat(64), mail=[];
+  Object.assign(x.context,{
+    annalsDraftRecoveryVerifiedLive_:()=>true,annalsOrdinaryPublicationAllowed_:()=>true,
+    annalsOrdinarySourceGate_:()=>{},GmailApp:{sendEmail:(...args)=>mail.push(args)}
+  });
+  x.files.delete('source-private.json');
+  x.folder.createFile('source-private.json',JSON.stringify({source:{sender:'member@example.test'}}));
+  x.folder.createFile('destination-disposition-private.json',JSON.stringify({
+    state:'editorial_settled',assemblyMixed:true,links:['https://stammtischbrewery.com/location.html#assembly-plan']
+  }));
+  const live={state:'verified_live',confirmationPending:true};
+  x.context.annalsFinishPublicationConfirmation_(x.folder,id,'auto-live-verification-private.json',live,false);
+  x.context.annalsFinishPublicationConfirmation_(x.folder,id,'auto-live-verification-private.json',live,false);
+  assert.equal(mail.length,1);
+  assert.ok(mail[0][2].includes('annals.html#annal-'+id.slice(0,24)));
+  assert.ok(mail[0][2].includes('location.html#assembly-plan'));
+});
+
 test('empty inbox still resumes one private AI draft with no nested script-lock acquisition', () => {
   const x=mock(), id='a'.repeat(64), sender='member@example.test';
   let lockHeld=false;

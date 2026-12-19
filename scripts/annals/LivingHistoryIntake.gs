@@ -65,10 +65,15 @@ var AnnalsLivingHistory=(function(){
   };
   var approvedNames='Justin|Marc|Matt|Ken|Jamie|Jerome';
 
-  function assemblyChange(op,source){
+  function assemblyChange(op,source,edition){
     if(!originalClaims([op],source))return null;
+    var block=source.source[op.field].split(/\r?\n[ \t]*\r?\n/).filter(function(paragraph){return paragraph.includes(op.span);});
+    if(block.length!==1)return null;
+    var context=source.source.subject+'\n'+block[0];
+    if(/\b(?:should|could|might|maybe|propos(?:als?|e|ed)|suggest(?:ions?|ed)?|only (?:an? )?ideas?|not (?:confirmed|decided|final|settled|going ahead)|would|undecided|if|whether|tentative|last (?:year|winter|February)|no longer|did not go ahead)\b|\?/i.test(context))return null;
+    var years=context.match(/\b(?:19|20)\d\d\b/g)||[];
+    if(years.some(function(year){return year!==edition;}))return null;
     var text=op.span.replace(/^Correction:\s*/i,'');
-    if(/\b(?:should|could|might|maybe|propos(?:al|e|ed)|suggest(?:ion|ed)?|not (?:confirmed|decided)|would|undecided|if|whether|tentative)\b|\?/.test(text.toLowerCase()))return null;
     if(Object.prototype.hasOwnProperty.call(mealTargets,op.target)){
       var meal=mealTargets[op.target], direct=new RegExp('^(?:For (?:the Assembly, )?)?'+meal+'(?: will be made by| will be cooked by| is| goes to|:| [–—-])\\s*('+approvedNames+')[.!]?$','i');
       var reverse=new RegExp('^('+approvedNames+')(?: will cook| will make| is cooking| is making| is in charge of| has) '+meal+'(?: at the Assembly)?[.!]?$','i');
@@ -186,7 +191,7 @@ function annalsPrepareIntegration_(state,id,source,assessment,assemblyEdition){
     if(op.destination==='assembly'){
       var change=assessment.assessment.riskFlags.length===0&&assemblyEdition&&
         ['anecdote','description','other'].includes(assessment.assessment.interpretation.intent)&&
-        AnnalsLivingHistory.assemblyChange(op,source);
+        AnnalsLivingHistory.assemblyChange(op,source,assemblyEdition);
       if(!change){held.push('assembly');continue;}
       var standing=['presentations','traditions'].includes(op.target);
       var target='observance-assembly-'+(standing?'standing':assemblyEdition)+'-'+op.target;
@@ -310,25 +315,56 @@ function annalsLiveAssemblyEdition_(document){
   return /data-assembly-edition="(20\d\d)"/.exec(page)?.[1]||null;
 }
 
+function annalsVerifiedAssemblyScopes_(document,scopes){
+  var targets=scopes.map(function(scope){return AnnalsPublicDisplay.assemblyTarget(scope.target);}).filter(Boolean);
+  if(!targets.length)return true;
+  var current=annalsLiveAssemblyEdition_(document);
+  return !!current&&targets.every(function(target){return target.edition==='standing'||target.edition===current;});
+}
+
+function annalsAssemblySeparateText_(source,draft,plan,assemblyOps){
+  if(!assemblyOps.length||!plan.annals||!plan.annalsEvidence||draft.category==='assembly'||
+    source.attachmentManifest?.items.length!==0)return null;
+  var body=source.source.excerpt, evidence=plan.annalsEvidence;
+  var at=body.indexOf(evidence);
+  if(at<0||body.indexOf(evidence,at+1)>=0||
+    at>0&&!/\r?\n[ \t]*\r?\n[ \t]*$/.test(body.slice(0,at))||
+    body.slice(at+evidence.length).trim()&&!/^[ \t]*\r?\n[ \t]*\r?\n/.test(body.slice(at+evidence.length))||
+    assemblyOps.some(function(op){return evidence.includes(op.span)||op.span.includes(evidence);})||
+    /\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game)\b/i.test(evidence))return null;
+  var title=typeof draft.title==='string'&&draft.title&&evidence.includes(draft.title)?draft.title:'';
+  if(!title&&!['miscellany','quotation'].includes(draft.category)){
+    title=evidence.split(/\r?\n/)[0].split(/[.!?](?:\s|$)/)[0].trim();
+    if(!title||title.length>160)return null;
+  }
+  return {subject:title,excerpt:evidence};
+}
+
 function annalsRouteDestinations_(folder,id,source,draft){
   var assessment=annalsStoredDestinationAssessment_(folder,id,source,draft);
   if(!assessment)return {annals:true,handled:false};
   var plan=assessment.plan, routeName='destination-disposition-private.json';
   var prior=annalsRead_(folder,routeName);
   var assemblyOps=plan.integrations.filter(function(op){return op.destination==='assembly';});
+  var separate=annalsAssemblySeparateText_(source,draft,plan,assemblyOps);
+  var integrations=plan.integrations.filter(function(op){
+    if(op.destination==='assembly')return true;
+    if(!assemblyOps.length&&draft.category!=='assembly')return true;
+    var block=source.source[op.field].split(/\r?\n[ \t]*\r?\n/).filter(function(section){return section.includes(op.span);});
+    return block.length===1&&!/\b(?:gentlemen.s assembly|annual assembly|sous-chefs?|leftovers game)\b/i.test(block[0])&&
+      !assemblyOps.some(function(assembly){return assembly.field===op.field&&block[0].includes(assembly.span);});
+  });
   if(draft.category==='assembly'){
-    if(!assemblyOps.length&&(plan.annals||plan.integrations.length)){
+    if(!integrations.length&&(plan.annals||plan.integrations.length)){
       if(!annalsDraftRecoveryVerifiedLive_(folder,id))annalsNotifyDraftReady_(folder,'editorial_destination_required',true);
       return {annals:false,handled:true};
     }
-    plan={annals:false,integrations:assemblyOps};
+    plan={annals:false,integrations:integrations};
   }else if(assemblyOps.length){
-    plan={annals:plan.annals&&['cocktail','quotation'].includes(draft.category),
-      integrations:plan.integrations.filter(function(op){return op.destination==='assembly'||
-        !assemblyOps.some(function(assembly){return assembly.field===op.field&&
-          (assembly.span.includes(op.span)||op.span.includes(assembly.span));});})};
+    if(plan.annals&&!separate)annalsNotifyDraftReady_(folder,'assembly_mixed_scope_unverified',true);
+    plan={annals:!!separate,integrations:integrations};
   }
-  if(plan.annals&&AnnalsProduction.requiresEditorialDestination(source.source,draft.category)){
+  if(plan.annals&&AnnalsProduction.requiresEditorialDestination(separate||source.source,draft.category)){
     plan=Object.assign({},plan,{annals:false});
     if(!plan.integrations.length){
       annalsNotifyDraftReady_(folder,'editorial_destination_required',true);
@@ -340,13 +376,17 @@ function annalsRouteDestinations_(folder,id,source,draft){
       {state:'archived_only',assessment:assessment.signature,at:new Date().toISOString()});
     return {annals:plan.annals,handled:!plan.annals};
   }
-  if(prior&&prior.assessment===assessment.signature&&prior.state==='editorial_settled')
-    return annalsVerifiedDestinationOutcome_(folder,plan,prior);
+  if(prior&&prior.assessment===assessment.signature&&prior.state==='editorial_settled'){
+    if(separate&&annalsRead_(folder,'auto-decision-private.json')?.state==='held')
+      annalsNotifyIntegratedDestination_(folder,source,prior.links);
+    return Object.assign(annalsVerifiedDestinationOutcome_(folder,plan,prior),{annalsProjection:separate});
+  }
   if(!annalsOrdinaryPublicationAllowed_(source)||annalsFile_(folder,'quarantine-private.json')||
     annalsFile_(folder,'removal-private.json'))return {annals:false,handled:false};
   annalsOrdinarySourceGate_(source);
+  var waiting={annals:!separate&&plan.annals,handled:true};
   var root=annalsRoot_(), pending=annalsRead_(root,'history-pending-private.json');
-  if(pending&&pending.state!=='verified_live')return {annals:plan.annals,handled:true};
+  if(pending&&pending.state!=='verified_live')return waiting;
   var state=annalsBoundMaintenanceState_(false);
   if(state.current.schemaVersion!==3||!state.current.christischAnnalsRetired)return {annals:false,handled:true};
   var records=state.ledger.destinationSources||{}, stored=records[id];
@@ -355,33 +395,34 @@ function annalsRouteDestinations_(folder,id,source,draft){
     if(stored.assessment!==assessment.signature)return {annals:false,handled:false};
     var proof=annalsRead_(root,'history-live-'+stored.revision+'-private.json');
     if(!proof||!Number.isFinite(Date.parse(proof.verifiedAt))||!annalsHistoryPublicEdition_(state,true))
-      return {annals:plan.annals,handled:true};
-    if(stored.scopes.some(function(scope){return AnnalsPublicDisplay.assemblyTarget(scope.target);})&&
-      !annalsLiveAssemblyEdition_(state.current))return {annals:false,handled:true};
+      return waiting;
+    if(!annalsVerifiedAssemblyScopes_(state.current,stored.scopes))return {annals:false,handled:true};
     var links=annalsDestinationLinks_(state.current,stored.scopes.concat(stored.covered));
-    annalsNotifyIntegratedDestination_(folder,source,links);
+    if(!separate)annalsNotifyIntegratedDestination_(folder,source,links);
     var outcome={state:'editorial_settled',revision:stored.revision,
       assessment:assessment.signature,held:stored.held,links:links};
+    if(separate)outcome.assemblyMixed=true;
     annalsWriteOnce_(folder,routeName,outcome);
-    return annalsVerifiedDestinationOutcome_(folder,plan,outcome);
+    return Object.assign(annalsVerifiedDestinationOutcome_(folder,plan,outcome),{annalsProjection:separate});
   }
-  if(!annalsHistoryPublicEdition_(state))return {annals:plan.annals,handled:true};
+  if(!annalsHistoryPublicEdition_(state))return waiting;
   var assembly=assemblyOps.length?annalsLiveAssemblyEdition_(state.current):null;
   if(!assembly&&assemblyOps.length){
     if(Date.now()-Date.parse(source.source.receivedAt)>3600000)
       annalsNotifyDraftReady_(folder,'assembly_page_unverified',true);
-    return {annals:plan.annals,handled:true};
+    return waiting;
   }
   var projection=annalsPrepareIntegration_(state,id,source,Object.assign({},assessment,{plan:plan}),assembly);
   if(!projection.scopes.length){
     var links=annalsDestinationLinks_(state.current,projection.covered);
     if(links.length&&annalsHistoryReadPublic_('https://stammtischbrewery.com/history.html')!==AnnalsPublicDisplay.historyPage(state.current)+'\n')
-      return {annals:plan.annals,handled:true};
-    annalsNotifyIntegratedDestination_(folder,source,links);
+      return waiting;
+    if(!separate)annalsNotifyIntegratedDestination_(folder,source,links);
     var outcome={state:'editorial_settled',revision:state.current.revision,
       assessment:assessment.signature,held:projection.held,links:links};
+    if(separate)outcome.assemblyMixed=true;
     annalsWriteOnce_(folder,routeName,outcome);
-    return annalsVerifiedDestinationOutcome_(folder,plan,outcome);
+    return Object.assign(annalsVerifiedDestinationOutcome_(folder,plan,outcome),{annalsProjection:separate});
   }
   var saved={revision:state.current.revision+1,assessment:assessment.signature,scopes:projection.scopes,
     covered:projection.covered,held:projection.held,receivedAt:source.source.receivedAt};

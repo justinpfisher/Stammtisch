@@ -46,7 +46,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
     id,heading:'Opening '+id,passages:[{id:'opening-1',text:'Existing opening prose about '+id+'.',
       sources:[{kind:'record',ref:'opening-record'}]}]}))};
   editOpening(opening);
-  let live=opening, main=opening, failOnSave, publicHistoryAvailable=true, publicAssemblyAvailable=true;
+  let live=opening, main=opening, failOnSave, publicHistoryAvailable=true, publicAssemblyAvailable=true, publicAssemblyYear=2027;
   const events=[], archive={schemaVersion:1,entries:[],approvals:[],retiredIds:[]};
   const rootFiles=new Map(), folders=new Map(), publications=[], commitParents=[], providerRequests=[], providerBodies=[], publicReads=[];
   let contextProofReads=0;
@@ -113,7 +113,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
         JSON.stringify(publications.slice(0,Number(new URL(url).searchParams.get('per_page'))).map(({sha,parents})=>({sha,parents}))):
         url.includes('annals-approved.json')?JSON.stringify(pinned?pinned.archive:archive):
         url.endsWith('/history.html')?renderHistory(live)+'\n':
-        url.endsWith('/location.html')?display.assemblyProgramme(publicAssemblyAvailable?live:opening,2027):
+        url.endsWith('/location.html')?display.assemblyProgramme(publicAssemblyAvailable?live:opening,publicAssemblyYear):
         url.includes('club-history.json')?JSON.stringify(pinned?pinned.document:url.includes('githubusercontent')?main:live):null;
       if(body===null)throw Error('Unexpected offline fetch');
       return {getResponseCode:()=>200,getContentText:()=>body};
@@ -223,6 +223,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
     },
     hidePublicHistory:()=>{publicHistoryAvailable=false;},
     showAssembly:value=>{publicAssemblyAvailable=value;},
+    showAssemblyYear:value=>{publicAssemblyYear=value;},
     compose:(item,options)=>publish(preview(item,options)),
     failSnapshotWrite:()=>{failOnSave='history-published-private.json';},
     setMain:value=>{main=value;},
@@ -254,15 +255,17 @@ function destinationFixture(){
   const f=fixture({editOpening:opening=>Object.assign(opening,{schemaVersion:3,revision:5,
     observances:[],christischAnnalsRetired:true})});
   const calls={annals:0,mail:[]};
-  f.cx.annalsAutoPublishCandidate_=(id)=>{calls.annals++;return !!id;};
+  f.cx.annalsAutoPublishCandidate_=(id,unused,prepared)=>{calls.annals++;
+    if(prepared?.annalsProjection)calls.annalsProjection=plain(prepared.annalsProjection);
+    return !!id;};
   f.cx.GmailApp={sendEmail:(to,subject,body)=>calls.mail.push({to,subject,body})};
-  function draft(input,{annals=false,integrations=[],category='club_history',memberIndex=0,receivedAt=at}={}){
-    const item=f.add(memberIndex,{span:input,category,excerpt:input,narrative:null});
+  function draft(input,{annals=false,integrations=[],category='club_history',memberIndex=0,receivedAt=at,annalsEvidence=null,subject='A club recollection'}={}){
+    const item=f.add(memberIndex,{span:input,category,excerpt:input,narrative:null,subject});
     item.files.delete('approval-private.json');
     item.files.delete('auto-live-verification-private.json');
     f.archive.entries.length=f.archive.approvals.length=0;
     item.source.source.receivedAt=receivedAt;
-    item.raw.destinationPlan={annals,integrations};
+    item.raw.destinationPlan={annals,integrations,...(annalsEvidence?{annalsEvidence}:{})};
     assert.equal(f.assess(item).drafted,true);
     return item;
   }
@@ -308,6 +311,11 @@ test('an Assembly decision reaches only its signed running order and waits for t
   assert.equal(f.route(item),true);
   assert.equal(f.events.length,1);
   f.showAssembly(true);
+  f.showAssemblyYear(2028);
+  f.tick();
+  assert.equal(f.calls.mail.length,0);
+  assert.equal(f.rootFiles.get('history-pending-private.json').state,'dispatch_accepted');
+  f.showAssemblyYear(2027);
   f.tick();
   assert.equal(f.route(item),true);
   assert.equal(f.route(item),true);
@@ -340,9 +348,15 @@ test('a newer exact Assembly role supersedes the previous value and ignores an o
 });
 
 test('an Assembly proposal or recollection cannot make a plan or a duplicate Annals entry',()=>{
-  for(const span of ['Could Ken cook Friday dinner?', 'Last February Ken cooked Friday dinner.']){
+  for(const [subject,body,span,target] of [
+    ['Assembly','Could Ken cook Friday dinner?','Could Ken cook Friday dinner?','friday-dinner'],
+    ['Unconfirmed Assembly meal proposal','Ken will cook Friday dinner.','Ken will cook Friday dinner.','friday-dinner'],
+    ['Planning the 2028 Assembly','Ken will cook Friday dinner.','Ken will cook Friday dinner.','friday-dinner'],
+    ['Assembly snacks','Last year, snacks included brownies.','Last year, snacks included brownies.','snacks'],
+    ['Assembly','Ken will cook Friday dinner. That is not confirmed.','Ken will cook Friday dinner.','friday-dinner']
+  ]){
     const f=destinationFixture();
-    const item=f.draft(span,{category:'assembly',annals:true,integrations:[assemblyUpdate('friday-dinner',span)]});
+    const item=f.draft(body,{subject,category:'assembly',annals:true,integrations:[assemblyUpdate(target,span)]});
     f.route(item);
     assert.equal(f.calls.annals,0);
     assert.equal(f.events.length,0);
@@ -353,7 +367,8 @@ test('an Assembly proposal or recollection cannot make a plan or a duplicate Ann
 
 test('a separately supported recipe survives an Assembly update in the same email',()=>{
   const f=destinationFixture(), span='Ken will cook Friday dinner.';
-  const item=f.draft(span+' Stir the separate drink recipe.',{category:'cocktail',annals:true,
+  const recipe='Independent drink recipe\n1 oz fixture ingredient\nStir the fixture drink.';
+  const item=f.draft(span+'\n\n'+recipe,{category:'cocktail',annals:true,annalsEvidence:recipe,
     integrations:[assemblyUpdate('friday-dinner',span)]});
   assert.equal(f.route(item),true);
   assert.equal(f.events.length,1);
@@ -361,6 +376,8 @@ test('a separately supported recipe survives an Assembly update in the same emai
   f.serveNext();f.tick();
   assert.equal(f.route(item),true);
   assert.equal(f.calls.annals,1);
+  assert.equal(f.calls.annalsProjection.excerpt,recipe);
+  assert.equal(f.calls.mail.length,0);
   assert.equal(f.events.length,1);
 });
 

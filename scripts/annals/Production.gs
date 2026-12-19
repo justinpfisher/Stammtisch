@@ -1978,15 +1978,17 @@ function annalsApproveRemoval(nonce, id, expectedHash, reason, confirmed) {
 function annalsAutoAttemptSafe_(folder, id, draft, source) {
   try {
     draft=draft||annalsRead_(folder,'draft-private.json');
+    var annalsProjection=null;
     if(draft&&draft.destinationPlan!==undefined){
       source=source||annalsRead_(folder,'source-private.json');
       if(typeof annalsRouteDestinations_!=='function')return false;
       const route=annalsRouteDestinations_(folder,id,source,draft);
       if(!route.annals)return route.handled;
+      annalsProjection=route.annalsProjection;
       if(!route.handled&&draft.destinationPlan.integrations.length)
         annalsNotifyDraftReady_(folder,'editorial_destination_unverified',true);
     }
-    return annalsAutoPublishCandidate_(id,false,{draft:draft,source:source});
+    return annalsAutoPublishCandidate_(id,false,{draft:draft,source:source,annalsProjection:annalsProjection});
   }
   catch (ignored) {
     try {
@@ -2065,7 +2067,8 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery, prepared) {
     source.source.sourceTruncated || source.source.subjectTruncated || source.source.excerptTruncated ||
       Date.parse(source.source.receivedAt) < Date.parse(p.getProperty('ANNALS_ACTIVATED_AT'))) return false;
   if(draft.destinationPlan!==undefined&&(!prepared||draft.destinationPlan.annals!==true))return false;
-  if (AnnalsProduction.requiresEditorialDestination(source.source,draft.category) ||
+  var projected=prepared&&prepared.annalsProjection;
+  if (AnnalsProduction.requiresEditorialDestination(projected||source.source,draft.category) ||
       draft.destinationPlan===undefined && (annalsFile_(folder,'draft-recovery-private.json') ||
         (annalsRead_(folder,'ai-response-private.json')||{}).destinationValidation)) {
     annalsNotifyDraftReady_(folder,'editorial_destination_required',true);
@@ -2073,7 +2076,9 @@ function annalsAutoPublishCandidate_(id, allowHeldRecovery, prepared) {
   }
   var speakerPermission = draft.category === 'quotation' ?
     annalsQuoteSpeakerPermission_(source,draft) : null;
-  var originalDecision = AnnalsAuto.propose(source, draft, id, speakerPermission), derivative = null;
+  var exhibitionSource=projected?Object.assign({},source,{source:Object.assign({},source.source,projected)}):source;
+  var exhibitionDraft=projected&&projected.subject?Object.assign({},draft,{title:projected.subject}):draft;
+  var originalDecision = AnnalsAuto.propose(exhibitionSource, exhibitionDraft, id, speakerPermission), derivative = null;
   if (p.getProperty('ANNALS_AUTO_MEDIA_ENABLED') === 'true' && source.imageConsentAtReceipt &&
       annalsImageConsentActive_(source.source.sender, source.source.receivedAt)) {
     try { derivative = typeof annalsGuardedPhotosReady_==='function'&&annalsGuardedPhotosReady_()?null:annalsPhotoDerivative_(folder); }
@@ -2435,7 +2440,9 @@ function annalsFinishPublicationConfirmation_(folder,id,receiptName,live,correct
   if(!live||live.confirmationPending!==true)return;
   var emailName='published-email-private.json';
   try{
-    if(!annalsFile_(folder,emailName)){
+    var routed=annalsRead_(folder,'destination-disposition-private.json');
+    var assemblyMixed=routed?.assemblyMixed===true&&routed.state==='editorial_settled';
+    if(!annalsFile_(folder,emailName)&&!(assemblyMixed&&annalsFile_(folder,'editorial-destination-email-private.json'))){
       if(annalsFile_(folder,'quarantine-private.json')||!annalsDraftRecoveryVerifiedLive_(folder,id))return;
       var source=annalsRead_(folder,'source-private.json');
       if(!annalsOrdinaryPublicationAllowed_(source))return;
@@ -2448,6 +2455,9 @@ function annalsFinishPublicationConfirmation_(folder,id,receiptName,live,correct
           (correction?'Your Annals contribution, including its exact correction, was verified on the public website:\n':
             'Your contribution now appears on the public website:\n')+
           'https://stammtischbrewery.com/annals.html#annal-'+id.slice(0,24)+
+          (assemblyMixed?'\n'+routed.links.filter(function(link){
+            return /^https:\/\/stammtischbrewery\.com\/location\.html#assembly-(?:plan|traditions)$/.test(link);
+          }).join('\n'):'')+
           '\n\nFor a correction or withdrawal, contact the Club owner. Old copies in public GitHub history may remain.');
       }catch(ignored){/* A reserved mail attempt is never replayed. */}
     }

@@ -1148,9 +1148,10 @@ function annalsReconcileHistoryLocked_(){
       annalsHash_(html.getContentText())===annalsHash_(AnnalsPublicDisplay.historyPage(pending.document)+'\n');
     var chain=exact?[pending.document]:annalsHistoryVerifiedOvertake_(pending,published);
     if(!chain)return {verified:false,retryAllowed:false};
-    if((pending.review.operation==='retire-assembly-proposal'||
-        pending.approval.attestations?.some(function(scope){return AnnalsPublicDisplay.assemblyTarget(scope.target);}))&&
-        !annalsLiveAssemblyEdition_(published))return {verified:false,retryAllowed:false};
+    if((pending.approval.attestations||[]).some(function(scope){return scope.target.startsWith('observance-assembly-');})&&
+        !annalsVerifiedAssemblyScopes_(published,pending.approval.attestations)||
+        pending.review.operation==='retire-assembly-proposal'&&annalsLiveAssemblyEdition_(published)!=='2027')
+      return {verified:false,retryAllowed:false};
     if(pending.review.operation==='retire-assembly-proposal'){
       var historyLink=annalsHistoryReadPublic_('https://stammtischbrewery.com/annals.html');
       var proposal=AnnalsHistory.assemblyProposal;
