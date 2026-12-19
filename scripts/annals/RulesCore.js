@@ -15,21 +15,110 @@ var AnnalsRules = (function () {
     chunks.slice(1).forEach(function(s){var heading=s.split('\n')[0].slice(3).trim();if(Object.prototype.hasOwnProperty.call(result,heading))throw new Error('Duplicate provision');result[heading]=s.trim();});
     return result;
   }
+  var INTENTS=['operative','discussion','question','quotation','joke','recollection','unclear'];
+  var LIMITS={changes:8,request:6000,passage:6000,excerpt:2000,explanation:1000,clarification:1000};
+  function interpretationError(code,message){
+    var e=new Error(message);e.ruleCode=code;return e;
+  }
+  function responseSchema(base){
+    function string(limit){return limit?{type:'string',maxLength:limit}:{type:'string'};}
+    function object(values){return {type:'object',additionalProperties:false,required:Object.keys(values),properties:values};}
+    return object({
+      intent:{type:'string',enum:INTENTS.slice()},requestExcerpt:string(LIMITS.request),
+      changes:{type:'array',maxItems:LIMITS.changes,items:object({
+        provision:{type:'string',enum:Object.keys(base.provisions)},after:string(LIMITS.passage),sourceExcerpt:string(LIMITS.excerpt)
+      })},
+      explanation:string(LIMITS.explanation),clarification:string(LIMITS.clarification),
+      effectiveAt:string(40),correctionOf:string(64),
+      retrospective:object({requested:{type:'boolean'},period:string(),results:string(),clubAgreementExcerpt:string(LIMITS.request)})
+    });
+  }
+  function normalizedLines(value){return value.replace(/\r\n?/g,'\n');}
+  function foldedWhitespace(value){return normalizedLines(value).trim().replace(/\s+/g,' ');}
+  function sourceSpan(original,excerpt,limit){
+    if(typeof excerpt!=='string'||!excerpt.trim()||excerpt.length>limit)return null;
+    var source=normalizedLines(original),exact=normalizedLines(excerpt);
+    if(source.indexOf(exact)>=0)return exact;
+    // Rejoin line wrapping only. Recover the original contiguous span without
+    // fixing punctuation, choosing among duplicate spans or accepting paraphrase.
+    var words=exact.trim().split(/\s+/).map(function(word){return word.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&');});
+    var matches=new RegExp(words.join('\\s+'),'g'),first=matches.exec(source);
+    return first&&first[0].length<=limit&&!matches.exec(source)?first[0]:null;
+  }
+  function normalizeAssessment(source,assessment,base){
+    only(assessment,['intent','requestExcerpt','changes','explanation','clarification','effectiveAt','retrospective','correctionOf']);
+    if(assessment.intent!=='operative')return assessment;
+    var repaired=copy(assessment),seen=Object.create(null);
+    if(!Array.isArray(repaired.changes)||!repaired.changes.length||repaired.changes.length>LIMITS.changes)
+      throw interpretationError('RULE_CHANGES','Bounded CoL provisions required');
+    repaired.requestExcerpt=sourceSpan(source.text,repaired.requestExcerpt,LIMITS.request);
+    if(!repaired.requestExcerpt)throw interpretationError('RULE_REQUEST_SOURCE','Request mapping must match original source');
+    repaired.changes.forEach(function(c){
+      only(c,['provision','before','after','sourceExcerpt']);
+      var heading=c.provision;
+      if(seen[heading])throw interpretationError('RULE_DUPLICATE_TARGET','A CoL provision was targeted more than once');
+      seen[heading]=true;
+      if(!Object.prototype.hasOwnProperty.call(base.provisions,heading))
+        throw interpretationError('RULE_UNKNOWN_TARGET','Unknown CoL provision');
+      var before=base.provisions[heading];
+      if(Object.prototype.hasOwnProperty.call(c,'before')&&
+         (typeof c.before!=='string'||foldedWhitespace(c.before)!==foldedWhitespace(before)))
+        throw interpretationError('RULE_BASE_MISMATCH','A retained response did not match the saved operative provision');
+      c.before=before;
+      if(typeof c.after==='string'){
+        c.after=normalizedLines(c.after);
+        // The selected existing heading is authoritative. Insert it if the
+        // model returned only the body, but never repair a conflicting heading.
+        if(!/^\s*#/.test(c.after))c.after=before.split('\n')[0]+'\n\n'+c.after.trim();
+      }
+      c.sourceExcerpt=sourceSpan(source.text,c.sourceExcerpt,LIMITS.excerpt);
+      if(!c.sourceExcerpt)throw interpretationError('RULE_CHANGE_SOURCE','Exact supporting CoL source required');
+    });
+    return repaired;
+  }
+  function additionsOutline(source,base,revisionId){
+    if(!source||source.senderAuthenticated!==true||source.freshOperativeWindow!==true||
+       source.replayed===true||source.truncated===true||MEMBERS.indexOf(source.member)<0||
+       typeof source.text!=='string'||source.text.length>16000||
+       !base||!base.id||!/^[a-f0-9]{64}$/.test(base.digest||''))return null;
+    if(/\b(?:for (?:discussion|reference) only|not (?:adopted|approved|operative)|non[- ]operative|quoted (?:draft|proposal)|historical recollection)\b/i.test(source.subject||''))return null;
+    var original=normalizedLines(typeof source.body==='string'?source.body:source.text);
+    var divider=/^--[ \t]*$/m.exec(original);
+    var intro=divider&&original.slice(0,divider.index);
+    if(!intro||intro.length>900||/\b(?:draft|proposal|consider|tentative|discussion|quoted|not adopted)\b/i.test(intro)||
+       !intro.split(/\n[ \t]*\n+/).some(function(part){return /^(?:here (?:are|is) (?:the following |(?:one|two|three|four|\d+) )?(?:new )?additions? to (?:incorporate into|add to)|(?:please )?add the following (?:new )?(?:rules|sections) to) (?:the )?(?:celebration of life(?: pool)?|col) rules\b/i.test(foldedWhitespace(part));}))
+      return null;
+    var body=original.slice(divider.index+divider[0].length).trim();
+    var heading=/^[A-Z][A-Z0-9 &/'’-]{2,71}$/gm,sections=[],hit;
+    while((hit=heading.exec(body))!==null)sections.push({heading:hit[0],at:hit.index});
+    if(!sections.length||sections.length>LIMITS.changes||sections[0].at!==0||
+       new Set(sections.map(function(s){return s.heading;})).size!==sections.length)return null;
+    var known=Object.keys(base.provisions).map(function(s){return s.toUpperCase();});
+    sections=sections.map(function(s,i){
+      return {heading:s.heading,text:body.slice(s.at,i+1<sections.length?sections[i+1].at:body.length).trimEnd()};
+    });
+    if(sections.some(function(s){return known.indexOf(s.heading)>=0||s.text.length>LIMITS.passage||
+      !s.text.slice(s.heading.length).trim()||/^\s*>/m.test(s.text);}))return null;
+    return {kind:'member-rule-additions-outline-v1',state:'awaiting_implementation',
+      revisionId:id(revisionId),baseVersion:base.id,baseDigest:base.digest,
+      receivedAt:stamp(source.receivedAt),sections:sections,
+      meaningVerified:false,regressionPassed:false,published:false};
+  }
   function intake(source,assessment,base,revisionId){
     if(!source||source.senderAuthenticated!==true||source.freshOperativeWindow!==true||source.replayed===true||
       MEMBERS.indexOf(source.member)<0||source.truncated===true)throw new Error('Fresh authenticated member request required');
     only(assessment,['intent','requestExcerpt','changes','explanation','clarification','effectiveAt','retrospective','correctionOf']);
-    if(['operative','discussion','question','quotation','joke','recollection','unclear'].indexOf(assessment.intent)<0)throw new Error('Unknown intent');
+    if(INTENTS.indexOf(assessment.intent)<0)throw new Error('Unknown intent');
     if(assessment.intent!=='operative')return {state:assessment.intent==='unclear'?'awaiting_clarification':'discussion',question:assessment.clarification||'Did you intend this as an operative CoL rule change?'};
-    text(assessment.requestExcerpt,6000);
+    text(assessment.requestExcerpt,LIMITS.request);
     if(source.text.replace(/\r\n?/g,'\n').indexOf(assessment.requestExcerpt.replace(/\r\n?/g,'\n'))<0)throw new Error('Request mapping must match original source');
-    if(!Array.isArray(assessment.changes)||!assessment.changes.length||assessment.changes.length>8)throw new Error('Bounded CoL provisions required');
+    if(!Array.isArray(assessment.changes)||!assessment.changes.length||assessment.changes.length>LIMITS.changes)throw new Error('Bounded CoL provisions required');
     var seen={};
     var changes=assessment.changes.map(function(c){
       only(c,['provision','before','after','sourceExcerpt']);
       if(!Object.prototype.hasOwnProperty.call(base.provisions,c.provision)||seen[c.provision]||base.provisions[c.provision]!==c.before)
         throw new Error('Stale or unknown CoL provision');
-      seen[c.provision]=true;text(c.after,6000);text(c.sourceExcerpt,2000);
+      seen[c.provision]=true;text(c.after,LIMITS.passage);text(c.sourceExcerpt,LIMITS.excerpt);
       if(source.text.replace(/\r\n?/g,'\n').indexOf(c.sourceExcerpt.replace(/\r\n?/g,'\n'))<0||c.after===c.before||c.after.split('\n')[0]!==c.before.split('\n')[0])throw new Error('Exact source and provision boundary required');
       if(/^#(?!## )|^## /m.test(c.after.slice(c.after.indexOf('\n')+1)))throw new Error('Change exceeds provision boundary');
       return copy(c);
@@ -43,11 +132,11 @@ var AnnalsRules = (function () {
       if(!retro.period||!retro.results||!retro.clubAgreementExcerpt||source.text.indexOf(retro.clubAgreementExcerpt)<0)
         questions.push('Which period and results should change, and did the club expressly agree to that retrospective application?');
     }else if(retro.period||retro.results||retro.clubAgreementExcerpt)throw new Error('Unexpected retrospective effect');
-    if(assessment.clarification)questions.push(text(assessment.clarification,1000));
+    if(assessment.clarification)questions.push(text(assessment.clarification,LIMITS.clarification));
     var effective=assessment.effectiveAt?stamp(assessment.effectiveAt):null;
     return {id:id(revisionId),member:source.member,submittedAt:stamp(source.receivedAt),publishedAt:null,effectiveAt:effective,
       baseVersion:base.id,baseDigest:base.digest,state:questions.length?'awaiting_clarification':'awaiting_implementation',
-      explanation:text(assessment.explanation,1000),changes:changes,retrospective:copy(retro),questions:questions,
+      explanation:text(assessment.explanation,LIMITS.explanation),changes:changes,retrospective:copy(retro),questions:questions,
       requestExcerpt:assessment.requestExcerpt,correctionOf:assessment.correctionOf?source.text.indexOf(assessment.correctionOf)>=0?id(assessment.correctionOf):(function(){throw new Error('Correction reference must be explicit');})():null};
   }
   // A complete member-authored replacement can be retained for deterministic
@@ -301,6 +390,6 @@ var AnnalsRules = (function () {
       explanation:text(r.explanation,1000),changes:r.changes.map(function(c){return {provision:text(c.provision,100),before:text(c.before,6000),after:text(c.after,6000)};}),
       correctionOf:r.correctionOf===null?null:id(r.correctionOf)};
   }
-  return Object.freeze({provisions:provisions,intake:intake,fullRewriteOutline:fullRewriteOutline,qualify:qualify,publish:publish,select:select,publicRecord:publicRecord,stamp:stamp,typography:typography,literalWording:literalWording,editorialRewrite:editorialRewrite,oldestSteal:oldestSteal,age100Retirement:age100Retirement,age100RetirementChanges:age100RetirementChanges,acceptanceDescriptor:acceptanceDescriptor,OLDEST_DEATH_STEAL_CLAUSE:OLDEST_DEATH_STEAL_CLAUSE,OLDEST_DEATH_STEAL_EXPLANATION:OLDEST_DEATH_STEAL_EXPLANATION,AGE100_RETIREMENT_QUALIFICATION:AGE100_RETIREMENT_QUALIFICATION,AGE100_RETIREMENT_EXPLANATION:AGE100_RETIREMENT_EXPLANATION,AGE100_RETIREMENT_MATTER:AGE100_RETIREMENT_MATTER,RENEWAL_MATTER:RENEWAL_MATTER,BIRTHDAY_MATTER:BIRTHDAY_MATTER,DRAFT_VACANCY_MATTER:DRAFT_VACANCY_MATTER,DRAFT_SEQUENCE_MATTERS:DRAFT_SEQUENCE_MATTERS});
+  return Object.freeze({provisions:provisions,intake:intake,responseSchema:responseSchema,normalizeAssessment:normalizeAssessment,additionsOutline:additionsOutline,fullRewriteOutline:fullRewriteOutline,qualify:qualify,publish:publish,select:select,publicRecord:publicRecord,stamp:stamp,typography:typography,literalWording:literalWording,editorialRewrite:editorialRewrite,oldestSteal:oldestSteal,age100Retirement:age100Retirement,age100RetirementChanges:age100RetirementChanges,acceptanceDescriptor:acceptanceDescriptor,OLDEST_DEATH_STEAL_CLAUSE:OLDEST_DEATH_STEAL_CLAUSE,OLDEST_DEATH_STEAL_EXPLANATION:OLDEST_DEATH_STEAL_EXPLANATION,AGE100_RETIREMENT_QUALIFICATION:AGE100_RETIREMENT_QUALIFICATION,AGE100_RETIREMENT_EXPLANATION:AGE100_RETIREMENT_EXPLANATION,AGE100_RETIREMENT_MATTER:AGE100_RETIREMENT_MATTER,RENEWAL_MATTER:RENEWAL_MATTER,BIRTHDAY_MATTER:BIRTHDAY_MATTER,DRAFT_VACANCY_MATTER:DRAFT_VACANCY_MATTER,DRAFT_SEQUENCE_MATTERS:DRAFT_SEQUENCE_MATTERS});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsRules;
