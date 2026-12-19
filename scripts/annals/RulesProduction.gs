@@ -137,7 +137,7 @@ function annalsRuleSourceFacts_(source){
   return {senderAuthenticated:source.senderAuthenticated===true,
     member:annalsSpeakerIdentities_()[source.source.sender],freshOperativeWindow:true,replayed:false,
     truncated:!!(source.source.sourceTruncated||source.source.subjectTruncated||source.source.excerptTruncated),
-    body:source.source.excerpt,text:source.source.subject+'\n'+source.source.excerpt,receivedAt:source.source.receivedAt};
+    subject:source.source.subject,body:source.source.excerpt,text:source.source.subject+'\n'+source.source.excerpt,receivedAt:source.source.receivedAt};
 }
 
 function annalsRuleReviewNoticeReserved_(folder){

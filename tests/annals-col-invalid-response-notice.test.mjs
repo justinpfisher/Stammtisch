@@ -221,3 +221,13 @@ test('large bounded CoL responses reuse the parser without expanding the normal 
   raw.output[0].content[0].text=JSON.stringify({data:'v'.repeat(100001)});
   assert.throws(()=>f.ctx.AnnalsProduction.responseOutput(raw,100000),/Invalid AI output/);
 });
+
+
+test('a contrary subject keeps a verbatim addendum out of the operative implementation route',()=>{
+  const f=fixture(),rules=f.ctx.AnnalsRules;
+  const facts=f.ctx.annalsRuleSourceFacts_(addendum);
+  assert.equal(rules.additionsOutline({...facts,subject:'For discussion only — not adopted'},
+    base,'col-fictional'),null);
+  assert.equal(rules.additionsOutline({...facts,subject:'Annual draft — added rules'},
+    base,'col-fictional').kind,'member-rule-additions-outline-v1');
+});
