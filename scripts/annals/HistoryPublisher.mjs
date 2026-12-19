@@ -77,7 +77,9 @@ function verifyAttestedChanges(current,document,attestations){
   for(const [fingerprint,{scope}] of after)if(!before.has(fingerprint))expected.push({action:'integrate',...scope});
   if(!expected.length&&attestations===undefined)return;
   const stable=operations=>operations.slice().sort((a,b)=>a.fingerprint.localeCompare(b.fingerprint));
-  const limit=expected.every(a=>a.action==='withdraw')?30:2;
+  const replacedAssemblyScopes=expected.filter(a=>a.action==='withdraw'&&display.assemblyTarget(a.target)&&
+    expected.some(b=>b.action==='integrate'&&a.target===b.target)).length;
+  const limit=expected.every(a=>a.action==='withdraw')?30:2+replacedAssemblyScopes;
   if(!Array.isArray(attestations)||!expected.length||expected.length>limit||
     attestations.length!==expected.length||
     attestations.some(a=>!exact(a,['action','destination','target','passage','fingerprint'])||typeof a.fingerprint!=='string')||
@@ -109,8 +111,9 @@ function verifyDestinationTransition(current,document){
   if(historyDigest(before)!==historyDigest(after)){
     const next=after[before.length];
     const target=next&&current.observances.find(o=>o.id===next.target);
+    const isAssembly=next&&historyDigest(next)===historyDigest(History.assemblyProposal);
     if(after.length!==before.length+1||historyDigest(after.slice(0,-1))!==historyDigest(before)||
-      !target?.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.entryId===next.entryId&&s.digest===next.digest))||
+      !isAssembly&&!target?.passages.some(p=>p.sources.some(s=>s.kind==='annal'&&s.entryId===next.entryId&&s.digest===next.digest))||
       christischAnnalsRetired!==current.christischAnnalsRetired||
       historyDigest({chapters,observances})!==historyDigest({chapters:current.chapters,observances:current.observances}))
       throw Error('Annals relocation requires its previously published Observance and exact source');
@@ -156,9 +159,20 @@ async function main(){
   const navigation=current.schemaVersion<3&&document.schemaVersion===3?
     await Promise.all(Object.keys(SHARED_NAVIGATION).map(async file=>
       [file,renderObservancesNavigation(file,await readFile(file,'utf8'))])):[];
+  const assembly=navigation.find(([file])=>file==='location.html')?.[1]??await readFile('location.html','utf8');
+  const hasAssembly=assembly.includes('<!-- Signed Assembly programme -->');
+  const assemblyRelocated=doc=>(doc.annalsRelocations||[]).some(r=>r.entryId===History.assemblyProposal.entryId);
+  if(!assemblyRelocated(current)&&assemblyRelocated(document)&&
+    (!hasAssembly||!display.verifiedAssemblyProgramme(current,assembly)||
+      !archive.approvals.some(r=>r.entryId===History.assemblyProposal.entryId&&r.contentSha256===History.assemblyProposal.digest)))
+    throw Error('The confirmed Assembly plan and exact approved proposal must precede retirement');
+  if(!hasAssembly&&(document.observances||[]).some(o=>display.assemblyTarget(o.id)))
+    throw Error('Missing published Assembly page template');
+  const nextAssembly=hasAssembly?display.renderAssembly(document,assembly):assembly;
   await writeFile('data/club-history.json',JSON.stringify(document,null,2)+'\n');
   await writeFile('history.html',renderHistory(document)+'\n');
   await writeFile('annals.html',rendered.html+'\n');
   for(const [file,html] of navigation)await writeFile(file,html);
+  if(nextAssembly!==assembly)await writeFile('location.html',nextAssembly);
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url))main().catch(()=>{console.error('History revision rejected; no private details logged.');process.exitCode=1;});

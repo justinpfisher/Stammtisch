@@ -3,6 +3,7 @@ import {createHash, createHmac} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
+import display from '../scripts/annals/PublicDisplay.js';
 import {historyBacklinks, historyCredits, subtractStaleHistory} from '../scripts/annals/BoundHistory.mjs';
 import {applyHistoryRevision, historyDigest, renderHistory} from '../scripts/annals/HistoryPublisher.mjs';
 
@@ -45,7 +46,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
     id,heading:'Opening '+id,passages:[{id:'opening-1',text:'Existing opening prose about '+id+'.',
       sources:[{kind:'record',ref:'opening-record'}]}]}))};
   editOpening(opening);
-  let live=opening, main=opening, failOnSave, publicHistoryAvailable=true;
+  let live=opening, main=opening, failOnSave, publicHistoryAvailable=true, publicAssemblyAvailable=true;
   const events=[], archive={schemaVersion:1,entries:[],approvals:[],retiredIds:[]};
   const rootFiles=new Map(), folders=new Map(), publications=[], commitParents=[], providerRequests=[], providerBodies=[], publicReads=[];
   let contextProofReads=0;
@@ -93,7 +94,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
     }};
   const cx=vm.createContext({
     Date:class extends Date{constructor(...args){super(...(args.length?args:[at]));}static now(){return Date.parse(at);}},
-    AnnalsPublicDisplay:{historyPage:renderHistory},
+    AnnalsPublicDisplay:{...display,historyPage:renderHistory},
     Utilities:{Charset:{UTF_8:'UTF-8'},formatDate:()=>'2026-11',
       computeHmacSha256Signature:(text,key)=>createHmac('sha256',key).update(text).digest()},
     UrlFetchApp:{fetch:(url,options)=>{
@@ -112,6 +113,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
         JSON.stringify(publications.slice(0,Number(new URL(url).searchParams.get('per_page'))).map(({sha,parents})=>({sha,parents}))):
         url.includes('annals-approved.json')?JSON.stringify(pinned?pinned.archive:archive):
         url.endsWith('/history.html')?renderHistory(live)+'\n':
+        url.endsWith('/location.html')?display.assemblyProgramme(publicAssemblyAvailable?live:opening,2027):
         url.includes('club-history.json')?JSON.stringify(pinned?pinned.document:url.includes('githubusercontent')?main:live):null;
       if(body===null)throw Error('Unexpected offline fetch');
       return {getResponseCode:()=>200,getContentText:()=>body};
@@ -220,6 +222,7 @@ function fixture({disabled=false,rejected=false,editOpening=()=>{}}={}){
       return cx.annalsResumeConsentedDrafts_(items.length);
     },
     hidePublicHistory:()=>{publicHistoryAvailable=false;},
+    showAssembly:value=>{publicAssemblyAvailable=value;},
     compose:(item,options)=>publish(preview(item,options)),
     failSnapshotWrite:()=>{failOnSave='history-published-private.json';},
     setMain:value=>{main=value;},
@@ -253,11 +256,12 @@ function destinationFixture(){
   const calls={annals:0,mail:[]};
   f.cx.annalsAutoPublishCandidate_=(id)=>{calls.annals++;return !!id;};
   f.cx.GmailApp={sendEmail:(to,subject,body)=>calls.mail.push({to,subject,body})};
-  function draft(input,{annals=false,integrations=[],category='club_history',memberIndex=0}={}){
+  function draft(input,{annals=false,integrations=[],category='club_history',memberIndex=0,receivedAt=at}={}){
     const item=f.add(memberIndex,{span:input,category,excerpt:input,narrative:null});
     item.files.delete('approval-private.json');
     item.files.delete('auto-live-verification-private.json');
     f.archive.entries.length=f.archive.approvals.length=0;
+    item.source.source.receivedAt=receivedAt;
     item.raw.destinationPlan={annals,integrations};
     assert.equal(f.assess(item).drafted,true);
     return item;
@@ -266,23 +270,98 @@ function destinationFixture(){
   return {...f,calls,draft,route};
 }
 
-test('routed one-shot assessment preserves ordinary recipe and Assembly publication',()=>{
-  for(const category of ['cocktail','assembly']){
-    const f=destinationFixture(), item=f.draft('A fictional event was recorded in this fixture.',{annals:true,category});
-    assert.equal(f.route(item),true);
-    assert.equal(f.calls.annals,1);
+test('routed one-shot assessment preserves ordinary recipe publication',()=>{
+  const f=destinationFixture(), item=f.draft('A fictional event was recorded in this fixture.',{annals:true,category:'cocktail'});
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.annals,1);
+  assert.equal(f.events.length,0);
+  const [request]=f.providerRequests;
+  assert.equal(request.model,f.cx.AnnalsProduction.MODEL);
+  assert.equal(request.max_output_tokens,4000);
+  assert.ok(request.text.format.schema.required.includes('destinationPlan'));
+  assert.equal(request.input.length,3);
+  const comparison=JSON.parse(request.input[1].content[0].text);
+  assert.ok(comparison.some(line=>line.includes('six calendars')));
+  assert.ok(request.instructions.includes('including paraphrases'));
+  assert.ok(request.instructions.includes('Necessary factual repetition is allowed'));
+  assert.equal(JSON.parse(f.props.ANNALS_BUDGET_LEDGER).reservedCents,10);
+});
+
+const assemblyUpdate=(target,span)=>({destination:'assembly',target,heading:'',cadence:'',field:'excerpt',span});
+
+test('an Assembly decision reaches only its signed running order and waits for the live page before one email',()=>{
+  const f=destinationFixture(), span='Ken will cook Friday dinner.';
+  const item=f.draft(span,{category:'assembly',annals:true,integrations:[assemblyUpdate('friday-dinner',span)]});
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.annals,0);
+  assert.equal(f.events.length,1);
+  assert.equal(f.providerRequests.length,1);
+  const document=f.signed();
+  const target=document.observances.find(o=>o.id==='observance-assembly-2027-friday-dinner');
+  assert.equal(target.passages[0].text,'Ken');
+  assert.doesNotMatch(renderHistory(document),/observance-assembly-2027-friday-dinner/);
+  f.serveNext();
+  f.showAssembly(false);
+  f.tick();
+  assert.equal(f.calls.mail.length,0);
+  assert.equal(f.rootFiles.get('history-pending-private.json').state,'dispatch_accepted');
+  assert.equal(f.route(item),true);
+  assert.equal(f.events.length,1);
+  f.showAssembly(true);
+  f.tick();
+  assert.equal(f.route(item),true);
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.mail.length,1);
+  assert.match(f.calls.mail[0].body,/location\.html#assembly-plan/);
+  assert.doesNotMatch(f.calls.mail[0].body,/annals\.html|history\.html/);
+  assert.equal(f.events.length,1);
+});
+
+test('a newer exact Assembly role supersedes the previous value and ignores an older late source',()=>{
+  const f=destinationFixture();
+  const assign=(i,name,when)=>{
+    const text=name+' will cook Friday dinner.';
+    const item=f.draft(text,{category:'assembly',receivedAt:new Date(Date.parse(at)+when).toISOString(),
+      memberIndex:i,integrations:[assemblyUpdate('friday-dinner',text)]});
+    f.route(item);
+    return item;
+  };
+  const first=assign(0,'Ken',-3000);
+  f.serveNext();f.tick();f.route(first);
+  const second=assign(1,'Jamie',-1000);
+  assert.equal(f.events.length,2);
+  const event=f.events[1].client_payload;
+  assert.deepEqual(plain(event.approval.attestations.map(x=>x.action)),['integrate','withdraw']);
+  assert.equal(event.document.observances[0].passages[0].text,'Jamie');
+  f.serveNext();f.tick();f.route(second);
+  assign(2,'Matt',-2000);
+  assert.equal(f.events.length,2);
+  assert.equal(f.calls.mail.length,2);
+});
+
+test('an Assembly proposal or recollection cannot make a plan or a duplicate Annals entry',()=>{
+  for(const span of ['Could Ken cook Friday dinner?', 'Last February Ken cooked Friday dinner.']){
+    const f=destinationFixture();
+    const item=f.draft(span,{category:'assembly',annals:true,integrations:[assemblyUpdate('friday-dinner',span)]});
+    f.route(item);
+    assert.equal(f.calls.annals,0);
     assert.equal(f.events.length,0);
-    const [request]=f.providerRequests;
-    assert.equal(request.model,f.cx.AnnalsProduction.MODEL);
-    assert.equal(request.max_output_tokens,4000);
-    assert.ok(request.text.format.schema.required.includes('destinationPlan'));
-    assert.equal(request.input.length,3);
-    const comparison=JSON.parse(request.input[1].content[0].text);
-    assert.ok(comparison.some(line=>line.includes('six calendars')));
-    assert.ok(request.instructions.includes('including paraphrases'));
-    assert.ok(request.instructions.includes('Necessary factual repetition is allowed'));
-    assert.equal(JSON.parse(f.props.ANNALS_BUDGET_LEDGER).reservedCents,10);
+    assert.equal(f.calls.mail.length,0);
+    assert.equal(f.providerRequests.length,1);
   }
+});
+
+test('a separately supported recipe survives an Assembly update in the same email',()=>{
+  const f=destinationFixture(), span='Ken will cook Friday dinner.';
+  const item=f.draft(span+' Stir the separate drink recipe.',{category:'cocktail',annals:true,
+    integrations:[assemblyUpdate('friday-dinner',span)]});
+  assert.equal(f.route(item),true);
+  assert.equal(f.events.length,1);
+  assert.equal(f.calls.annals,0);
+  f.serveNext();f.tick();
+  assert.equal(f.route(item),true);
+  assert.equal(f.calls.annals,1);
+  assert.equal(f.events.length,1);
 });
 
 test('a privately archived contribution reaches a terminal receipt without any dispatch or hold notice',()=>{

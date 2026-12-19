@@ -54,7 +54,7 @@ test('Assembly shows the chosen public cottage listing without access secrets', 
 
 test('the Assembly page separates its 2027 roles from standing optional presentations', () => {
   const html = readFileSync(new URL('../location.html', import.meta.url), 'utf8');
-  const plan = html.match(/<details id="assembly-plan" open>[\s\S]*?<\/details>/)?.[0] ?? '';
+  const plan = html.match(/<details id="assembly-plan"(?: data-assembly-edition="2027")? open>[\s\S]*?<\/details>/)?.[0] ?? '';
   const customs = html.match(/<details id="assembly-traditions" open>[\s\S]*?<\/details>/)?.[0] ?? '';
   for (const [meal, member] of [['Friday dinner', 'Matt'], ['Saturday breakfast', 'Ken'],
     ['Saturday dinner', 'Marc'], ['Sunday breakfast', 'Jamie']]) {

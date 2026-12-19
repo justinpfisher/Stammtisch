@@ -223,11 +223,62 @@ function observanceIllustration(id) {
   return '<svg class="observance-illustration" viewBox="0 0 48 48" aria-hidden="true" focusable="false">'+lines+'</svg>';
 }
 
+const ASSEMBLY_BEGIN='<!-- Signed Assembly programme -->';
+const ASSEMBLY_END='<!-- End signed Assembly programme -->';
+const assemblyTopics=Object.freeze({
+  'friday-dinner':'Friday dinner','saturday-breakfast':'Saturday breakfast',
+  'saturday-dinner':'Saturday dinner','sunday-breakfast':'Sunday breakfast',
+  'sous-chefs':'Sous-chefs','snacks':'Snacks','leftovers':'Leftovers',
+  'programme':'Programme','presentations':'Presentations','traditions':'Traditions'
+});
+const assemblyTarget=id=>{
+  const match=/^observance-assembly-(20\d\d|standing)-([a-z-]+)$/.exec(id);
+  return match && Object.hasOwn(assemblyTopics,match[2]) ? {edition:match[1],topic:match[2]} : null;
+};
+function assemblyProgramme(document,year) {
+  const active=new Map();
+  for(const observance of document.observances||[]){
+    const target=assemblyTarget(observance.id);
+    if(target&&(target.edition===String(year)||target.edition==='standing'))
+      active.set(target.topic,observance.passages[0].text);
+  }
+  const initial=Number(year)===2027;
+  const chefNames=active.get('sous-chefs')||(initial?'Justin and Jerome':'');
+  const meal=(key,fallback)=>'<li><strong>'+assemblyTopics[key]+'</strong> — '+escapeHtml(active.get(key)||(initial?fallback:'To be assigned'))+'</li>';
+  const paras=(keys)=>keys.filter(key=>active.has(key)).map(key=>'<p>'+editorialHtml(active.get(key))+'</p>').join('');
+  const other=paras(['snacks','leftovers']);
+  const provisions=other?
+    (active.has('snacks')?'':'<p>Snack arrangements are still to be settled.</p>')+
+    (active.has('leftovers')?'':'<p>The rules of the end-of-weekend leftovers game are still to be settled.</p>')+other:
+    '<p>Snack arrangements and the rules of the end-of-weekend leftovers game are still to be settled.</p>';
+  const presentations=active.get('presentations')||
+    'Members sometimes give informal presentations for the amusement of the company, often with a PowerPoint. A member may volunteer a subject or simply enjoy the proceedings. Both are customary.';
+  return ASSEMBLY_BEGIN+'<details id="assembly-plan" data-assembly-edition="'+year+'" open>'+
+    '<summary>The '+year+' running order <span aria-hidden="true">+</span></summary><div class="details-body">'+
+    '<h3>The table</h3><ul>'+meal('friday-dinner','Matt')+meal('saturday-breakfast','Ken')+
+    meal('saturday-dinner','Marc')+meal('sunday-breakfast','Jamie')+'</ul>'+
+    (chefNames?'<p>'+escapeHtml(chefNames)+' are the sous-chefs, with the dinners expected to be the main occasion for their assistance.</p>':
+      '<p>The sous-chefs are still to be assigned.</p>')+
+    '<h3>Snacks and the cottage leftovers</h3>'+provisions+paras(['programme'])+'</div></details>'+
+    '<details id="assembly-traditions" open><summary>Customs of the Assembly <span aria-hidden="true">+</span></summary>'+
+    '<div class="details-body"><h3>Presentations to the company</h3><p>'+editorialHtml(presentations)+'</p>'+
+    paras(['traditions'])+'</div></details>'+ASSEMBLY_END;
+}
+function renderAssembly(document,html) {
+  const start=html.split(ASSEMBLY_BEGIN);
+  const end=start.length===2?start[1].split(ASSEMBLY_END):[];
+  const edition=end.length===2?/data-assembly-edition="(20\d\d)"/.exec(end[0]):null;
+  if(!edition)throw new Error('Assembly template has no unique current edition');
+  return start[0]+assemblyProgramme(document,Number(edition[1]))+end[1];
+}
+function verifiedAssemblyProgramme(document,page) {
+  try{return renderAssembly(document,page)===page;}catch(error){return false;}
+}
 function observancesPage(observances) {
   return '<header class="observances-masthead"><h1>Club Observances</h1>'+
     '<p>Certain practices to which the Club has, over time, become accustomed.</p>'+
     '<a class="observance-link" href="#club-history">Jump to Club History</a></header><div class="observances-grid">'+
-    observances.map(observance => {
+    observances.filter(observance=>!assemblyTarget(observance.id)).map(observance => {
       const link = Object.hasOwn(OBSERVANCE_LINKS, observance.id) ? OBSERVANCE_LINKS[observance.id] : null;
       return '<section class="club-observance" id="'+escapeHtml(observance.id)+'">'+observanceIllustration(observance.id)+'<h2>'+escapeHtml(observance.heading)+'</h2>'+
         '<p class="observance-cadence">'+escapeHtml(observance.cadence)+'</p><p class="observance-next" hidden>Next gathering: <time></time></p>'+
@@ -249,6 +300,8 @@ function historyPage(document) {
 }
 return Object.freeze({displayDate:displayDate,editorialHtml:editorialHtml,recipeIntroduction:recipeIntroduction,
   EDITORIAL_NOTICE:EDITORIAL_NOTICE,historyPage:historyPage,
+  assemblyTopics:assemblyTopics,assemblyTarget:assemblyTarget,assemblyProgramme:assemblyProgramme,
+  renderAssembly:renderAssembly,verifiedAssemblyProgramme:verifiedAssemblyProgramme,
   siteHeader:siteHeader,siteFooter:siteFooter});
 })();
 if(typeof module!=='undefined'&&module.exports)module.exports=AnnalsPublicDisplay;
