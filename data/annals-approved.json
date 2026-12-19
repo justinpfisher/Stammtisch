@@ -141,6 +141,23 @@
       },
       "credit": "anonymous",
       "contributorPortrait": "fish"
+    },
+    {
+      "id": "annal-1c793f652007db46f903fa7a",
+      "category": "assembly",
+      "title": "Stammtisch Gentlemen’s Assembly ideas",
+      "summary": "Four members are responsible for each breakfast and dinner (Friday dinner,\nSaturday breakfast, Saturday dinner, Sunday breakfast). The remaining two\nor sous chefs for two of the meals.",
+      "year": 2026,
+      "dateLabel": "Submitted 2026-12",
+      "sortDate": "",
+      "quoteVerbatim": "",
+      "recipe": {
+        "drinkIngredients": [],
+        "syrupIngredients": [],
+        "steps": []
+      },
+      "credit": "anonymous",
+      "contributorPortrait": "fish"
     }
   ],
   "approvals": [
@@ -224,6 +241,20 @@
       "contentSha256": "2911ccf02ad34ecae0b497b45598bc11e788812b5dda04007a8cf5852908363c",
       "entryId": "annal-1f29e41e95430b07ae811abd",
       "signature": "473896b47d02a40f81be92a916066ee326d0b64474f813b7f2c8c46b428ff0fe"
+    },
+    {
+      "approvedAt": "2026-12-19T04:22:24.069Z",
+      "consents": {
+        "namedAttribution": true,
+        "photoPublication": false,
+        "publication": true,
+        "quotePublication": false,
+        "recipeVerified": false
+      },
+      "contentSha256": "ef4d9104f3db841cd546e806557e82be3a5aadf6d1fa7f14bd817261fe81dd1c",
+      "entryId": "annal-1c793f652007db46f903fa7a",
+      "mode": "standing-consent-text-v1",
+      "signature": "8d80f937e6415cfa1d18288f1ac36998f38eebf09fe92a2c1c4a08d9b0ca7f90"
     }
   ],
   "retiredIds": [
