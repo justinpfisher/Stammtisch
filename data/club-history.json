@@ -4,6 +4,11 @@
       "digest": "2911ccf02ad34ecae0b497b45598bc11e788812b5dda04007a8cf5852908363c",
       "entryId": "annal-1f29e41e95430b07ae811abd",
       "target": "observance-tuesday-joy-up"
+    },
+    {
+      "digest": "ef4d9104f3db841cd546e806557e82be3a5aadf6d1fa7f14bd817261fe81dd1c",
+      "entryId": "annal-1c793f652007db46f903fa7a",
+      "target": "assembly-plan"
     }
   ],
   "chapters": [
@@ -207,7 +212,7 @@
       ]
     }
   ],
-  "revision": 8,
+  "revision": 9,
   "schemaVersion": 3,
-  "updatedAt": "2026-12-16T03:25:37.168Z"
+  "updatedAt": "2026-12-19T05:49:49.989Z"
 }
