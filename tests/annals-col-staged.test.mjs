@@ -18,13 +18,13 @@ const producer={repository:'justinpfisher/Stammtisch',workflow:WITNESS_WORKFLOW,
 const clone=structuredClone;
 const witness=at=>({sourceDigest,observedAt:at,repoCommit:commit,workflowRun:'123456'});
 function sign(kind,state,content,at){const approval={mode:MODES[kind],baseStateDigest:digest(state),issuedAt:at};return {content,approval:{...approval,signature:createHmac('sha256',key).update(JSON.stringify(canonical({content,approval}))).digest('hex')}};}
-function fixture(){
+function fixture(revisionId='col-fictional-v3-0001'){
   const before="## PRIZE\n\nThe fictional member's tokens stay unchanged.",after='## PRIZE\n\nThe fictional  member’s tokens stay unchanged.';
   const base={id:'col-baseline-fictional',digest:'a'.repeat(64),previous:null,verified:true,effectiveAt:'2026-10-15T17:00:00.000Z',publishedAt:'2026-10-15T17:00:00.000Z',provisions:{PRIZE:before},parameters:{fictionalTokens:7},januaryGap:'unresolved'};
   const directive='In the CoL rules, replace "'+before+'" with "'+after+'".';
   const source={senderAuthenticated:true,freshOperativeWindow:true,member:'marc',text:directive,receivedAt:t0};
   const assessment={intent:'operative',requestExcerpt:directive,changes:[{provision:'PRIZE',before,after,sourceExcerpt:directive}],explanation:'Fictional typography fixture only.',clarification:'',effectiveAt:'',retrospective:{requested:false,period:'',results:'',clubAgreementExcerpt:''}};
-  const revision=Rules.intake(source,assessment,base,'col-fictional-v3-0001');
+  const revision=Rules.intake(source,assessment,base,revisionId);
   const register={schemaVersion:1,baseline:{id:base.id,recordedAt:base.effectiveAt,description:'Fictional baseline only.'},revisions:[],events:[]};
   const versions={schemaVersion:1,versions:[base]};
   const files={'data/col-rules-register.json':JSON.stringify(register),'data/col-rules-versions.json':JSON.stringify(versions),
@@ -212,14 +212,14 @@ test('a failed successor deployment falls back to its complete predecessor, and 
 });
 
 test('actual private adapters and hosted reducers complete separate signed phases, retain history and stage the next revision',()=>{
-  const f=fixture(),privateFiles=new Map(),dispatches=[],notices=[],publicFiles=new Map();let now=t0,currentState=clone(EMPTY_STATE),currentFiles=f.args.files,brokenFinal=false;
+  const itemId='b'.repeat(64),nextItemId='d'.repeat(64),f=fixture('col-'+itemId.slice(0,24)),privateFiles=new Map(),dispatches=[],notices=[],publicFiles=new Map();let now=t0,currentState=clone(EMPTY_STATE),currentFiles=f.args.files,brokenFinal=false;
   const hash=v=>createHash('sha256').update(v).digest('hex');
-  const source={rulesAuthorityVersion:2,rulesActivationEligible:true,senderAuthenticated:true,aiConsentActive:true,source:{sender:'fictional@example.test',subject:'A normal natural-language subject without a command tag',excerpt:f.source.text,receivedAt:t0}};
+  const source={sourceId:itemId,rulesAuthorityVersion:2,rulesActivationEligible:true,senderAuthenticated:true,aiConsentActive:true,source:{sender:'fictional@example.test',subject:'A normal natural-language subject without a command tag',excerpt:f.source.text,receivedAt:t0}};
   privateFiles.set('folder/source-private.json',source);privateFiles.set('folder/col-rule-request-private.json',clone(f.revision));
   const c=vm.createContext({AnnalsRules:Rules,AnnalsProduction:{serial:v=>JSON.stringify(canonical(v))},annalsUiCall_:(nonce,fn)=>fn(),annalsLocked_:fn=>fn(),
     Date:class extends Date{constructor(value){super(value===undefined?now:value);}static now(){return Date.parse(now);}},
     annalsProps_:()=>({getProperty:k=>k==='ANNALS_PUBLISH_SIGNING_KEY'?key:k==='ANNALS_APPROVAL_KEY'?'different-approval-key':k==='ANNALS_GITHUB_TOKEN'?'existing-fictional-repository-token':k==='ANNALS_RULES_V3_AUTO_LITERAL_ENABLED'?'true':null}),
-    annalsRoot_:()=> 'root',annalsFolder_:id=>id==='fixture'?'folder':'folder2',annalsConsentActive_:()=>true,annalsStandingPublicationActive_:()=>true,
+    annalsRoot_:()=> 'root',annalsFolder_:id=>id===itemId?'folder':'folder2',annalsConsentActive_:()=>true,annalsStandingPublicationActive_:()=>true,
     annalsRead_:(folder,name)=>privateFiles.get(folder+'/'+name)||null,annalsFile_:(folder,name)=>privateFiles.get(folder+'/'+name)||null,
     annalsSavePrivate_:(folder,name,value)=>privateFiles.set(folder+'/'+name,clone(value)),annalsWriteOnce_:(folder,name,value)=>{assert.equal(privateFiles.has(folder+'/'+name),false);privateFiles.set(folder+'/'+name,clone(value));},
     annalsHash_:hash,annalsHex_:v=>Buffer.from(v).toString('hex'),Utilities:{Charset:{UTF_8:'UTF-8'},computeHmacSha256Signature:(input,secret)=>Array.from(createHmac('sha256',secret).update(input).digest())},
@@ -227,7 +227,9 @@ test('actual private adapters and hosted reducers complete separate signed phase
     UrlFetchApp:{fetch:url=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify(url.includes('/jobs?')?jobEvidence('2026-10-15T18:31:00.000Z').listing:jobEvidence('2026-10-15T18:31:00.000Z').run)})}
   });
   vm.runInContext(readFileSync(new URL('../scripts/annals/RulesProduction.gs',import.meta.url),'utf8'),c);
-  c.annalsStagedRulesReady_=()=>true;c.annalsRuleNotice_=(folder,address,kind,body)=>notices.push({kind,body});
+  c.annalsStagedRulesReady_=()=>true;c.annalsRuleNotice_=(folder,address,kind,body)=>{
+    privateFiles.set(folder+'/rules-'+kind+'-notice-private.json',{state:'sent'});notices.push({kind,body});return true;
+  };
   c.annalsRuleContext_=()=>{
     const ready=currentState.operations.filter(op=>op.phase==='release_pending').at(-1),publicationAt=ready?(ready.confirmation.sealDigest?c.annalsRuleRetainedWitness_(ready,commit):c.annalsRuleJobWitness_(ready.confirmation.producer)).completedAt:null;
     const versions=JSON.parse(currentFiles['data/col-rules-versions.json']).versions;
@@ -238,45 +240,45 @@ test('actual private adapters and hosted reducers complete separate signed phase
     if(brokenFinal&&path.endsWith('-confirmed.json')&&!atCommit)return '{}';
     if(!publicFiles.has(path))throw Error('Fictional not hosted');return publicFiles.get(path);
   };
-  assert.equal(c.annalsStageLiteralRule_('fixture').dispatchAccepted,false);assert.equal(dispatches[0].event,'annals-col-candidate-v3');
+  assert.equal(c.annalsStageLiteralRule_(itemId).dispatchAccepted,false);assert.equal(dispatches[0].event,'annals-col-candidate-v3');
   assert.equal(privateFiles.get('root/col-release-pending-private.json').state,'unknown_or_held_no_retry');
   const stage=stageCandidate({...f.args,envelope:dispatches[0].payload.envelope});currentState=stage.state;const prefix='data/col-releases/'+stage.candidateDigest;
   publicFiles.set(prefix+'.json',JSON.stringify(stage.candidate));
-  now='2026-10-15T18:15:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture').phase,'authorize');assert.equal(dispatches.length,2);
+  now='2026-10-15T18:15:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(itemId).phase,'authorize');assert.equal(dispatches.length,2);
   const auth=authorizeActivation({...authorization(stage),envelope:dispatches[1].payload.envelope,now:new Date(now),sourceWitness:witness(now)});currentState=auth.state;publicFiles.set(prefix+'-activation.json',JSON.stringify(auth.activation));
-  now='2026-10-15T18:30:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture').phase,'confirm');assert.equal(dispatches.length,3);assert.equal(notices.length,0);
+  now='2026-10-15T18:30:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(itemId).phase,'confirm');assert.equal(dispatches.length,3);assert.equal(notices.length,0);
   const confirmed=confirmActivation({...authorization(stage),state:auth.state,activation:auth.activation,envelope:dispatches[2].payload.envelope,now:new Date(now),sourceWitness:witness(now),producer});
   currentState=confirmed.state;currentFiles=confirmed.confirmedSnapshot.files;publicFiles.set(prefix+'-confirmed.json',JSON.stringify(confirmed.confirmedSnapshot));
-  now='2026-10-15T18:45:00.000Z';brokenFinal=true;assert.equal(c.annalsReconcileRuleRelease_('fixture'),false);assert.equal(notices.length,0);assert.equal(privateFiles.get('folder/col-rule-request-private.json').state,'awaiting_implementation');
-  brokenFinal=false;assert.equal(c.annalsReconcileRuleRelease_('fixture').phase,'seal');assert.equal(notices.length,0);assert.equal(dispatches.length,4);
+  now='2026-10-15T18:45:00.000Z';brokenFinal=true;assert.equal(c.annalsReconcileRuleRelease_(itemId),false);assert.equal(notices.length,0);assert.equal(privateFiles.get('folder/col-rule-request-private.json').state,'awaiting_implementation');
+  brokenFinal=false;assert.equal(c.annalsReconcileRuleRelease_(itemId).phase,'seal');assert.equal(notices.length,0);assert.equal(dispatches.length,4);
   const retained=sealCompletion({state:currentState,envelope:dispatches[3].payload.envelope,secret:key,enabled:true,now:new Date(now),activation:auth.activation,independentWitness:{successful:true,completedAt:'2026-10-15T18:31:00.000Z'}});
-  now='2026-10-15T18:51:00.000Z';assert.equal(c.annalsRetainRuleWitness('fictional-owner','fixture').phase,'seal');assert.equal(dispatches.length,5);
-  now='2026-10-15T18:57:00.000Z';assert.throws(()=>c.annalsRetainRuleWitness('fictional-owner','fixture'),/recovery/);
+  now='2026-10-15T18:51:00.000Z';assert.equal(c.annalsRetainRuleWitness('fictional-owner',itemId).phase,'seal');assert.equal(dispatches.length,5);
+  now='2026-10-15T18:57:00.000Z';assert.throws(()=>c.annalsRetainRuleWitness('fictional-owner',itemId),/recovery/);
   assert.equal([...privateFiles.keys()].filter(name=>/seal-[12]-envelope-private/.test(name)).length,2,'Original and recovery signed envelopes remain private immutable evidence');
   currentState=retained.state;publicFiles.set(prefix+'-witness.json',JSON.stringify(retained.receipt));
   c.UrlFetchApp.fetch=()=>{throw Error('Historical GitHub API no longer available');};
-  now='2026-10-15T19:00:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture'),true);assert.equal(notices.length,1);assert.equal(dispatches.length,5);
+  now='2026-10-15T19:00:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(itemId),true);assert.equal(notices.length,1);assert.equal(dispatches.length,5);
   assert.equal(privateFiles.get('folder/col-rule-request-private.json').effectiveAt,'2026-10-15T18:31:00.000Z');
-  assert.equal(privateFiles.get('root/col-release-pending-private.json').verifiedAt,now);assert.equal(c.annalsReconcileRuleRelease_('fixture'),false);assert.equal(notices.length,1);
+  assert.equal(privateFiles.get('root/col-release-pending-private.json').verifiedAt,now);assert.equal(c.annalsReconcileRuleRelease_(itemId),false);assert.equal(notices.length,1);
   const nextBase=c.annalsRuleContext_().base,before=nextBase.provisions.PRIZE,after=before.replace('fictional  member','fictional   member'),directive='In the CoL rules, replace "'+before+'" with "'+after+'".';
   const assessment={...f.assessment,requestExcerpt:directive,changes:[{provision:'PRIZE',before,after,sourceExcerpt:directive}]};
-  const nextRequest=Rules.intake({...f.source,text:directive,receivedAt:now},assessment,nextBase,'col-fictional-v3-0002');
-  privateFiles.set('folder2/source-private.json',{...source,source:{...source.source,excerpt:directive,receivedAt:now}});privateFiles.set('folder2/col-rule-request-private.json',nextRequest);
-  assert.equal(c.annalsStageLiteralRule_('fixture2').phase,'stage');assert.equal(dispatches.length,6);
+  const nextRequest=Rules.intake({...f.source,text:directive,receivedAt:now},assessment,nextBase,'col-'+nextItemId.slice(0,24));
+  privateFiles.set('folder2/source-private.json',{...source,sourceId:nextItemId,source:{...source.source,excerpt:directive,receivedAt:now}});privateFiles.set('folder2/col-rule-request-private.json',nextRequest);
+  assert.equal(c.annalsStageLiteralRule_(nextItemId).phase,'stage');assert.equal(dispatches.length,6);
   const next=stageCandidate({...f.args,state:currentState,files:currentFiles,envelope:dispatches[5].payload.envelope,now:new Date(now),sourceWitness:witness(now),basePublishedAt:retained.receipt.publishedAt});
   assert.deepEqual(next.candidate.baseFiles,snapshotHashes(currentFiles),'Both runtimes bind the same raw immutable base bytes');
   const nextVersions=JSON.parse(next.candidate.files['data/col-rules-versions.json']).versions;
   assert.equal(nextVersions.at(-2).id,f.revision.id);assert.equal(nextVersions.at(-2).effectiveAt,'2026-10-15T18:31:00.000Z');assert.equal(nextVersions.at(-2).verified,true);assert.equal(nextVersions.at(-1).verified,false);
   currentState=next.state;const nextPrefix='data/col-releases/'+next.candidateDigest;publicFiles.set(nextPrefix+'.json',JSON.stringify(next.candidate));
-  now='2026-10-15T19:15:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture2').phase,'authorize');
+  now='2026-10-15T19:15:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(nextItemId).phase,'authorize');
   const nextAuth=authorizeActivation({...authorization(next),envelope:dispatches[6].payload.envelope,now:new Date(now),sourceWitness:witness(now)});currentState=nextAuth.state;publicFiles.set(nextPrefix+'-activation.json',JSON.stringify(nextAuth.activation));
-  now='2026-10-15T19:30:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture2').phase,'confirm');
+  now='2026-10-15T19:30:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(nextItemId).phase,'confirm');
   const nextProducer={...producer,runId:'223456'},nextConfirmed=confirmActivation({...authorization(next),state:nextAuth.state,activation:nextAuth.activation,envelope:dispatches[7].payload.envelope,now:new Date(now),sourceWitness:{...witness(now),workflowRun:'223456'},producer:nextProducer});
   currentState=nextConfirmed.state;currentFiles=nextConfirmed.confirmedSnapshot.files;publicFiles.set(nextPrefix+'-confirmed.json',JSON.stringify(nextConfirmed.confirmedSnapshot));
   c.UrlFetchApp.fetch=url=>{assert.ok(url.includes('/223456/'),'The prior release is retained without API access');const evidence=jobEvidence('2026-10-15T19:31:00.000Z');evidence.run.id=223456;evidence.listing.jobs[0].run_id=223456;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify(url.includes('/jobs?')?evidence.listing:evidence.run)};};
-  now='2026-10-15T19:45:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture2').phase,'seal');assert.equal(notices.length,1);
+  now='2026-10-15T19:45:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(nextItemId).phase,'seal');assert.equal(notices.length,1);
   const nextRetained=sealCompletion({state:currentState,envelope:dispatches[8].payload.envelope,secret:key,enabled:true,now:new Date(now),activation:nextAuth.activation,independentWitness:{successful:true,completedAt:'2026-10-15T19:31:00.000Z'}});currentState=nextRetained.state;publicFiles.set(nextPrefix+'-witness.json',JSON.stringify(nextRetained.receipt));
-  c.UrlFetchApp.fetch=()=>{throw Error('Both historical APIs unavailable');};now='2026-10-15T20:00:00.000Z';assert.equal(c.annalsReconcileRuleRelease_('fixture2'),true);assert.equal(notices.length,2);assert.equal(dispatches.length,9);
+  c.UrlFetchApp.fetch=()=>{throw Error('Both historical APIs unavailable');};now='2026-10-15T20:00:00.000Z';assert.equal(c.annalsReconcileRuleRelease_(nextItemId),true);assert.equal(notices.length,2);assert.equal(dispatches.length,9);
   assert.equal(privateFiles.get('folder2/col-rule-request-private.json').effectiveAt,'2026-10-15T19:31:00.000Z');assert.equal(c.annalsRuleContext_().base.id,nextRequest.id);
 
 });
