@@ -451,3 +451,133 @@ test('a verified staged release resumes its unreserved notice after the root mov
   assert.match(h.sent[0][2],new RegExp('version='+revisionId+'$'));
   assert.equal(h.dispatches.length,0);
 });
+
+function reviewedAddendumHarness(){
+  const h=ruleHarness(),c=h.c,id='d'.repeat(64),other='e'.repeat(64);
+  const notice='rules-v3-verified-notice-private.json',receipt='col-reviewed-drought-completion-private.json';
+  const member='fictional@example.test',authored='DROUGHT\n\nFictional drought clause.\n\nWHEN WE DIE\n\nFictional draft clause.\n';
+  const html='<!-- Jerome verbatim rules start -->\n'+
+    '<details class="rule-topic"><summary>DROUGHT<span aria-hidden="true">+</span></summary><p>Fictional drought clause.</p></details>\n'+
+    '<details class="rule-topic"><summary>WHEN WE DIE<span aria-hidden="true">+</span></summary><p>Fictional draft clause.</p></details>\n'+
+    '<!-- Jerome verbatim rules end -->';
+  const award={id:'drought:2026:marc-4',memberId:'marc',kind:'drought',points:2,pickId:'marc-4',thresholdDays:54,name:'Michael Caine'};
+  const scores={year:2026,droughtProgress:{thresholdDays:54},ruleAwards:[award],
+    members:[{id:'marc',score:62,picks:[{counted:true,points:60},{counted:false,points:99}]}]};
+  const source={senderAuthenticated:true,clubMemberAuthenticated:true,externalContributionAtReceipt:false,
+    rulesAuthorityVersion:2,rulesActivationEligible:true,aiConsentActive:true,source:{sender:member,
+      subject:'Fictional rule email',excerpt:'Here are the following additions to incorporate into the Celebration of Life rules.\n\n--\n\n'+authored,
+      receivedAt:'2026-12-18T21:00:00Z'}};
+  const base={id:'fictional-base',digest:'f'.repeat(64),provisions:{POINTS:'## POINTS\nFictional baseline.'}};
+  const live={'data/col-jerome-rules.txt':authored,'celebration.html':html,'data/celebration.json':JSON.stringify(scores)},pinned={...live};
+  const reads=[];
+  let permission=true;
+  Object.assign(c,{Date:class extends Date{constructor(...args){super(...(args.length?args:['2026-12-20T15:00:00Z']));}
+      static now(){return Date.parse('2026-12-20T15:00:00Z');}},
+    AnnalsProduction:require('../scripts/annals/ProductionCore.js'),AnnalsRules:require('../scripts/annals/RulesCore.js'),
+    annalsUiCall_:(nonce,fn)=>{assert.equal(nonce,'owner');return fn();},annalsLocked_:fn=>fn(),
+    annalsFolder_:sourceId=>sourceId,annalsSpeakerIdentities_:()=>({[member]:'jerome'}),
+    annalsConsentActive_:()=>permission,annalsStandingPublicationActive_:()=>permission,annalsHistoricOldestSource_:()=>false,
+    UrlFetchApp:{fetch:(address,options)=>{
+      assert.ok(address.startsWith('https://stammtischbrewery.com/')||address.startsWith('https://raw.githubusercontent.com/justinpfisher/Stammtisch/'));
+      assert.equal(options.followRedirects,false);assert.equal(options.validateHttpsCertificates,true);
+      const repoPrefix='https://raw.githubusercontent.com/justinpfisher/Stammtisch/';
+      const commitBound=address.startsWith(repoPrefix),commit=commitBound?address.slice(repoPrefix.length).split('/')[0]:null;
+      const path=commitBound?address.slice(repoPrefix.length+41):address.slice('https://stammtischbrewery.com/'.length);
+      if(commitBound)assert.equal(commit,path==='data/celebration.json'?c.COL_REVIEWED_ADDENDUM_.scoreCommit:c.COL_REVIEWED_ADDENDUM_.rulesCommit);
+      reads.push(path);
+      const content=(commitBound?pinned:live)[path];assert.equal(typeof content,'string');
+      return {getResponseCode:()=>200,getContentText:()=>content};
+    }}
+  });
+  for(const sourceId of [id,other]){
+    const saved={...source,sourceId};
+    h.put(sourceId,'source-private.json',saved);h.put(sourceId,'col-base-version-private.json',base);
+    h.put(sourceId,'original-email-private.json',{subject:saved.source.subject,body:saved.source.excerpt,receivedAt:saved.source.receivedAt});
+    h.put(sourceId,'col-source-outline-private.json',c.AnnalsRules.additionsOutline(c.annalsRuleSourceFacts_(saved),base,'col-'+sourceId.slice(0,24)));
+    h.put(sourceId,'col-rule-outcome-private.json',{state:'awaiting_implementation',code:'FICTIONAL_HOLD'});
+    h.put(sourceId,'rules-invalid-response-owner-notice-private.json',{state:'sent',at:'2026-12-18T21:03:00Z'});
+  }
+  return {...h,id,other,member,receipt,notice,live,scores,reads,revoke:()=>{permission=false;}};
+}
+
+test('reviewed addendum preview is read-only and one exact root assignment reaches the usual sender',()=>{
+  const h=reviewedAddendumHarness(),{c,id,other,member,receipt,notice}=h;
+  const original=[...h.files.entries()].map(([name,data])=>[name,clone(data)]);
+  const preview=c.annalsPreviewReviewedAddendumNotice('owner',id);
+  assert.equal(preview.state,'verified_read_only');assert.equal(preview.recipient,member);assert.equal(preview.currentScore,62);
+  assert.match(preview.body,/DROUGHT and WHEN WE DIE/);assert.match(preview.body,/54-day ruling\. https:\/\/stammtischbrewery\.com\/celebration\.html#official-rules$/);
+  assert.deepEqual([...h.files],original);
+  assert.equal(c.annalsScheduledRuleCheck_(id),false);
+  assert.throws(()=>c.annalsQueueReviewedAddendumNotice('owner',other,preview.proof),/changed/);
+  assert.equal(c.annalsQueueReviewedAddendumNotice('owner',id,preview.proof).queued,true);
+  assert.equal(h.get(h.root,receipt).sourceId,id);
+  assert.equal(c.annalsPreviewReviewedAddendumNotice('owner',other).state,'already_assigned');
+  assert.throws(()=>c.annalsQueueReviewedAddendumNotice('owner',other,preview.proof),/assignment/);
+  assert.equal(h.get(id,notice),null);assert.equal(h.sent.length,0);
+  assert.equal(c.annalsScheduledRuleCheck_(other),false);
+  const preserved=Object.fromEntries(['annalsRoot_','annalsFolder_','annalsRead_','annalsFile_','annalsSavePrivate_',
+    'annalsWriteOnce_','annalsHash_','annalsSpeakerIdentities_','annalsConsentActive_','annalsStandingPublicationActive_',
+    'annalsUiCall_','annalsLocked_']
+    .map(name=>[name,c[name]]));
+  vm.runInContext(readFileSync(new URL('../scripts/annals/Production.gs',import.meta.url),'utf8'),c);
+  Object.assign(c,preserved,{AnnalsAuto:require('../scripts/annals/AutoCore.js'),annalsPrivate_:folder=>folder,
+    annalsRead_:(folder,name)=>h.get(typeof folder?.getName==='function'?folder.getName():folder,name),
+    annalsProps_:()=>({getProperty:()=>null,deleteProperty:()=>{},setProperty:()=>{}})});
+  const next=[{getName:()=>other},{getName:()=>id}];
+  assert.equal(c.annalsResumeConsentedDrafts_(2,{getFolders:()=>({hasNext:()=>next.length>0,next:()=>next.shift()})}),0);
+  assert.deepEqual(h.sent,[[member,preview.subject,preview.body]]);
+  assert.equal(h.get(id,notice).state,'sent');
+  assert.equal(c.annalsScheduledRuleCheck_(id),false);
+  assert.equal(c.annalsPreviewReviewedAddendumNotice('owner',id).state,'sent');
+  assert.deepEqual([...h.files].filter(([name])=>!name.endsWith(receipt)&&!name.endsWith(notice)),original);
+  assert.deepEqual(h.dispatches,[]);
+});
+
+test('a published award and authored sections fail closed when source, HTML, or counted score drifts',()=>{
+  for(const drift of ['source','outline','cutoff','authored','html','score','duplicate']){
+    const h=reviewedAddendumHarness(),{c,id,receipt}=h,preview=c.annalsPreviewReviewedAddendumNotice('owner',id);
+    if(drift==='source'){
+      const old=h.get(id,'original-email-private.json');h.put(id,'original-email-private.json',{...old,body:old.body+'Unreviewed addition.'});
+    }
+    if(drift==='outline'){
+      const old=clone(h.get(id,'col-source-outline-private.json'));old.sections[1].text+='Changed clause.';
+      h.put(id,'col-source-outline-private.json',old);
+    }
+    if(drift==='cutoff'){
+      const time='2026-12-19T03:22:00Z',s=clone(h.get(id,'source-private.json')),
+        o=h.get(id,'original-email-private.json');s.source.receivedAt=time;
+      h.put(id,'source-private.json',s);h.put(id,'original-email-private.json',{...o,receivedAt:time});
+    }
+    if(drift==='authored')h.live['data/col-jerome-rules.txt']=h.live['data/col-jerome-rules.txt'].replace('draft clause','changed clause');
+    if(drift==='html')h.live['celebration.html']=h.live['celebration.html'].replace('draft clause','changed clause');
+    if(drift==='score')h.scores.members[0].score=60;
+    if(drift==='duplicate')h.scores.ruleAwards.push({...h.scores.ruleAwards[0],id:'fictional-duplicate'});
+    h.live['data/celebration.json']=JSON.stringify(h.scores);
+    assert.throws(()=>c.annalsQueueReviewedAddendumNotice('owner',id,preview.proof),drift);
+    assert.equal(h.get(h.root,receipt),null);
+    assert.equal(h.sent.length,0);assert.deepEqual(h.dispatches,[]);
+  }
+});
+
+test('scheduled reviewed confirmation rechecks live evidence and current permissions, and preserves an uncertain reservation',()=>{
+  for(const outcome of ['changed_live','permission','unknown_send']){
+    const h=reviewedAddendumHarness(),{c,id,notice}=h;
+    const p=c.annalsPreviewReviewedAddendumNotice('owner',id);
+    c.annalsQueueReviewedAddendumNotice('owner',id,p.proof);
+    if(outcome==='permission')h.revoke();
+    if(outcome==='changed_live')h.live['celebration.html']=h.live['celebration.html'].replace('draft clause','unverified');
+    if(outcome!=='unknown_send'){
+      assert.throws(()=>c.annalsScheduledRuleCheck_(id));
+      assert.equal(h.get(id,notice),null);assert.equal(h.sent.length,0);
+    }else{
+      h.scores.members[0].picks[0].points=61;h.scores.members[0].score=63;
+      h.live['data/celebration.json']=JSON.stringify(h.scores);
+      c.GmailApp.sendEmail=(...args)=>{h.sent.push(args);throw Error('Fictional uncertainty');};
+      assert.equal(c.annalsScheduledRuleCheck_(id),false);
+      assert.equal(h.get(id,notice).state,'unknown_no_retry');
+      assert.equal(c.annalsScheduledRuleCheck_(id),false);
+      assert.equal(h.sent.length,1);
+    }
+    assert.deepEqual(h.dispatches,[]);
+  }
+});
