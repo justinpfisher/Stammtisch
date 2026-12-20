@@ -320,7 +320,8 @@ function annalsScheduledRuleCheck_(id){
     return annalsReconcileStagedRule_(id,pending);
   var f=annalsFolder_(id),request=annalsRead_(f,'col-rule-request-private.json');
   if(request&&request.state==='active')return annalsSendVerifiedStagedRuleNotice_(f,id,request);
-  if(!request||request.state!=='scheduled'||Date.parse(request.effectiveAt)>Date.now()||annalsFile_(f,'col-due-requalification-private.json'))return false;
+  if(!request)return annalsSendReviewedAddendumNotice_(f,id);
+  if(request.state!=='scheduled'||Date.parse(request.effectiveAt)>Date.now()||annalsFile_(f,'col-due-requalification-private.json'))return false;
   // Due-time activation is another engineering release bound to the *current*
   // base/implementation/source, never a replay of the earlier signed dispatch.
   annalsWriteOnce_(f,'col-due-requalification-private.json',{at:new Date().toISOString(),state:'awaiting_implementation'});
@@ -473,7 +474,7 @@ function annalsReadStagedRuleGates(nonce){
 }
 function annalsRuleDigest_(value){return annalsHash_(AnnalsProduction.serial(value));}
 function annalsRulePublicRead_(path,commit){
-  if(!/^(?:data\/col-rules-(?:register|versions|release-state)\.json|data\/col-releases\/[a-f0-9]{64}(?:-activation|-confirmed|-witness)?\.json|docs\/celebration-of-life-rules\.md|celebration\.html|col-revisions\.html|celebration(?:-rules|-awards)?\.mjs|col-award-policy\.mjs|col-rules-(?:reader|version|register|witness)\.mjs|scripts\/(?:import-celebration|monitor-celebration-sheet|observe-col-source)\.py|scripts\/annals\/(?:RulesCore\.js|RulesStaged\.mjs|RulesRelease\.mjs|run-staged-col\.mjs|verify-staged-col-hosted\.mjs|RulesProduction\.gs|Production\.gs|RulesPublisher\.mjs)|\.github\/workflows\/annals-col-rules-v3\.yml)$/.test(path))throw new Error('Bounded public rule path required');
+  if(!/^(?:data\/col-rules-(?:register|versions|release-state)\.json|data\/(?:col-jerome-rules\.txt|celebration\.json)|data\/col-releases\/[a-f0-9]{64}(?:-activation|-confirmed|-witness)?\.json|docs\/celebration-of-life-rules\.md|celebration\.html|col-revisions\.html|celebration(?:-rules|-awards)?\.mjs|col-award-policy\.mjs|col-rules-(?:reader|version|register|witness)\.mjs|scripts\/(?:import-celebration|monitor-celebration-sheet|observe-col-source)\.py|scripts\/annals\/(?:RulesCore\.js|RulesStaged\.mjs|RulesRelease\.mjs|run-staged-col\.mjs|verify-staged-col-hosted\.mjs|RulesProduction\.gs|Production\.gs|RulesPublisher\.mjs)|\.github\/workflows\/annals-col-rules-v3\.yml)$/.test(path))throw new Error('Bounded public rule path required');
   if(commit&&!/^[a-f0-9]{40}$/.test(commit))throw new Error('Exact public commit required');
   var url=commit?'https://raw.githubusercontent.com/justinpfisher/Stammtisch/'+commit+'/'+path:'https://stammtischbrewery.com/'+path;
   var r=UrlFetchApp.fetch(url,{muteHttpExceptions:true,followRedirects:false,validateHttpsCertificates:true,headers:{'Cache-Control':'no-cache'}});
@@ -885,4 +886,125 @@ function annalsSendVerifiedStagedRuleNotice_(folder,id,request){
   return annalsRuleNotice_(folder,current.source.source.sender,'v3-verified',
     'Your CoL rule revision has passed independent hosted readback. Version '+request.id+
     ' is available at https://stammtischbrewery.com/col-rules-version.html?version='+request.id);
+}
+
+// One already-published addendum. Keep its witness distinct from a signed v3 release.
+// A root-level receipt admits only one original to the unchanged v3 mail reservation.
+var COL_REVIEWED_ADDENDUM_ = Object.freeze({
+  rulesCommit:'b6acce8888d1abd9b64ae61fa30e32f8c10d25da',
+  rulesCommittedAt:'2026-12-19T03:20:13Z',
+  scoreCommit:'ae6a98c41af3e5351ca7d39ccce316769fdeaba6',
+  scoreCommittedAt:'2026-12-19T05:06:43Z',
+  receipt:'col-reviewed-drought-completion-private.json',
+  notice:'rules-v3-verified-notice-private.json',
+  kind:'reviewed-drought-completion-v1',
+  subject:'Stammtisch CoL rules — v3-verified',
+  body:'Your DROUGHT and WHEN WE DIE rules are published in your original wording. The 2026 standings include the two-point Drought award for Michael Caine under the Club’s 54-day ruling. https://stammtischbrewery.com/celebration.html#official-rules'
+});
+
+function annalsReviewedAddendumSource_(id){
+  var current=annalsRuleFreshSource_(id),f=current.folder,s=current.source;
+  var original=annalsRead_(f,'original-email-private.json'),outline=annalsRead_(f,'col-source-outline-private.json');
+  var base=annalsRead_(f,'col-base-version-private.json'),outcome=annalsRead_(f,'col-rule-outcome-private.json');
+  if(s.sourceId!==id||s.clubMemberAuthenticated!==true||s.externalContributionAtReceipt!==false||
+     !original||original.subject!==s.source.subject||original.body!==s.source.excerpt||original.receivedAt!==s.source.receivedAt||
+     !Number.isFinite(Date.parse(original.receivedAt))||Date.parse(original.receivedAt)>=Date.parse(COL_REVIEWED_ADDENDUM_.rulesCommittedAt)||
+     !outcome||outcome.state!=='awaiting_implementation'||!annalsRuleReviewNoticeReserved_(f)||
+     current.request||annalsFile_(f,'col-v3-live-private.json')||annalsFile_(f,'col-v3-stage-dispatch-private.json'))
+    throw new Error('Matching authenticated unresolved addendum required');
+  var facts=annalsRuleSourceFacts_(s),derived=AnnalsRules.additionsOutline(facts,base,'col-'+id.slice(0,24));
+  if(facts.member!=='jerome'||!derived||derived.sections.length!==2||
+     derived.sections[0].heading!=='DROUGHT'||derived.sections[1].heading!=='WHEN WE DIE'||
+     annalsRuleDigest_(derived)!==annalsRuleDigest_(outline))
+    throw new Error('Exact retained authored addendum required');
+  return {source:s,outline:outline,original:original};
+}
+
+function annalsReviewedAddendumHosted_(outline){
+  var release=COL_REVIEWED_ADDENDUM_,rulePath='data/col-jerome-rules.txt',scorePath='data/celebration.json';
+  var folded=function(text){return text.trim().replace(/\s+/g,' ');};
+  function authoredSections(text){
+    var parts=text.replace(/\r\n/g,'\n').split(/^(DROUGHT|WHEN WE DIE)$/gm);
+    if(parts.length!==5||parts[1]!=='DROUGHT'||parts[3]!=='WHEN WE DIE')throw new Error('Unique authored sections required');
+    return [folded(parts[1]+parts[2]),folded(parts[3]+parts[4])];
+  }
+  function renderedSections(text){
+    var start='<!-- Jerome verbatim rules start -->',end='<!-- Jerome verbatim rules end -->';
+    var a=text.indexOf(start),b=text.indexOf(end);
+    if(a<0||b<=a||a!==text.lastIndexOf(start)||b!==text.lastIndexOf(end))throw new Error('Exact official rule area required');
+    var area=text.slice(a,b).replace(/\r\n/g,'\n');
+    return ['DROUGHT','WHEN WE DIE'].map(function(heading){
+      var token='<details class="rule-topic"><summary>'+heading+'<span aria-hidden="true">+</span></summary>';
+      var at=area.indexOf(token),last=area.indexOf('</details>',at);
+      if(at<0||at!==area.lastIndexOf(token)||last<0)throw new Error('Unique rendered addendum required');
+      return area.slice(at,last+'</details>'.length);
+    });
+  }
+  function scoring(text){
+    var data=JSON.parse(text);
+    var awards=data.ruleAwards.filter(function(a){return a.kind==='drought'&&a.pickId==='marc-4';});
+    var members=data.members.filter(function(m){return m.id==='marc';});
+    if(data.year!==2026||awards.length!==1||awards[0].id!=='drought:2026:marc-4'||awards[0].memberId!=='marc'||
+       awards[0].points!==2||awards[0].thresholdDays!==54||awards[0].name!=='Michael Caine'||
+       data.droughtProgress.thresholdDays!==54||members.length!==1||!Number.isSafeInteger(members[0].score))
+      throw new Error('Verified 2026 Drought award unavailable');
+    var points=members[0].picks.filter(function(p){return p.counted===true;}).map(function(p){return p.points;})
+      .concat(data.ruleAwards.filter(function(a){return a.memberId==='marc';}).map(function(a){return a.points;}));
+    if(points.some(function(n){return !Number.isSafeInteger(n);})||
+       points.reduce(function(total,n){return total+n;},0)!==members[0].score)throw new Error('Published score does not include exact awards');
+    return {award:awards[0],score:members[0].score};
+  }
+  var authored=authoredSections(annalsRulePublicRead_(rulePath,release.rulesCommit));
+  var rendered=renderedSections(annalsRulePublicRead_('celebration.html',release.rulesCommit));
+  var award=scoring(annalsRulePublicRead_(scorePath,release.scoreCommit));
+  var liveScore=scoring(annalsRulePublicRead_(scorePath));
+  if(authored.some(function(text,i){return text!==folded(outline.sections[i].text);})||
+     annalsRuleDigest_(authored)!==annalsRuleDigest_(authoredSections(annalsRulePublicRead_(rulePath)))||
+     annalsRuleDigest_(rendered)!==annalsRuleDigest_(renderedSections(annalsRulePublicRead_('celebration.html')))||
+     award.score!==62||annalsRuleDigest_(award.award)!==annalsRuleDigest_(liveScore.award))
+    throw new Error('Authored, reviewed and hosted addendum evidence must agree');
+  return {rulesCommit:release.rulesCommit,scoreCommit:release.scoreCommit,renderedDigest:annalsRuleDigest_(rendered),
+    awardDigest:annalsRuleDigest_(liveScore.award),currentScore:liveScore.score};
+}
+
+function annalsReviewedAddendumNotice_(id){
+  var candidate=annalsReviewedAddendumSource_(id),live=annalsReviewedAddendumHosted_(candidate.outline),release=COL_REVIEWED_ADDENDUM_;
+  // A later legitimate score may change without changing the verified award or the mail.
+  var proof=annalsRuleDigest_({sourceId:id,source:candidate.source,original:candidate.original,outline:candidate.outline,
+    rulesCommit:live.rulesCommit,scoreCommit:live.scoreCommit,renderedDigest:live.renderedDigest,awardDigest:live.awardDigest,
+    subject:release.subject,body:release.body});
+  return {proof:proof,recipient:candidate.source.source.sender,subject:release.subject,body:release.body,
+    rulesCommit:live.rulesCommit,scoreCommit:live.scoreCommit,currentScore:live.currentScore};
+}
+
+function annalsPreviewReviewedAddendumNotice(nonce,id){
+  return annalsUiCall_(nonce,function(){
+    var release=COL_REVIEWED_ADDENDUM_,f=annalsFolder_(id);
+    var sent=annalsRead_(f,release.notice),queued=annalsRead_(annalsRoot_(),release.receipt);
+    if(sent)return {state:sent.state};
+    if(queued)return {state:queued.sourceId===id?'queued':'already_assigned'};
+    return Object.assign({state:'verified_read_only'},annalsReviewedAddendumNotice_(id));
+  });
+}
+
+function annalsQueueReviewedAddendumNotice(nonce,id,proof){
+  return annalsUiCall_(nonce,function(){return annalsLocked_(function(){
+    var release=COL_REVIEWED_ADDENDUM_,f=annalsFolder_(id),root=annalsRoot_();
+    if(annalsFile_(root,release.receipt)||annalsFile_(f,release.notice))throw new Error('Existing completion assignment or reservation');
+    var checked=annalsReviewedAddendumNotice_(id);
+    if(checked.proof!==proof)throw new Error('Live completion evidence changed');
+    annalsWriteOnce_(root,release.receipt,{kind:release.kind,state:'verified_live',sourceId:id,
+      proof:checked.proof,verifiedAt:new Date().toISOString()});
+    return {queued:true};
+  });});
+}
+
+function annalsSendReviewedAddendumNotice_(folder,id){
+  var release=COL_REVIEWED_ADDENDUM_,receipt=annalsRead_(annalsRoot_(),release.receipt);
+  if(!receipt||receipt.kind!==release.kind||receipt.state!=='verified_live'||receipt.sourceId!==id||
+     !Number.isFinite(Date.parse(receipt.verifiedAt))||Date.parse(receipt.verifiedAt)<Date.parse(release.scoreCommittedAt)||
+     Date.parse(receipt.verifiedAt)>Date.now()||annalsFile_(folder,release.notice))return false;
+  var ready=annalsReviewedAddendumNotice_(id);
+  if(receipt.proof!==ready.proof)return false;
+  return annalsRuleNotice_(folder,ready.recipient,'v3-verified',ready.body);
 }
