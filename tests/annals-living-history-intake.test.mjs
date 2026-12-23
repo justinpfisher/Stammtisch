@@ -352,6 +352,54 @@ test('a newer exact Assembly role supersedes the previous value and ignores an o
   assert.equal(f.calls.mail.length,2);
 });
 
+test('a verified past Assembly withdrawal leaves the current programme intact and frees the publisher',()=>{
+  const f=destinationFixture();
+  const assign=(memberIndex,target,span)=>f.draft(span,
+    {category:'assembly',memberIndex,integrations:[assemblyUpdate(target,span)]});
+  const past=assign(0,'friday-dinner','Ken will cook Friday dinner.');
+  f.route(past);f.serveNext();f.tick();f.route(past);
+
+  f.showAssemblyYear(2028);
+  const current=assign(1,'saturday-dinner','Jamie will cook Saturday dinner.');
+  f.route(current);f.serveNext();f.tick();f.route(current);
+
+  const currentScope=f.signed().observances.find(o=>o.id==='observance-assembly-2028-saturday-dinner');
+  assert.equal(currentScope.passages[0].text,'Jamie');
+  assert.equal(f.calls.mail.length,2);
+  past.member.autoPublication.status='revoked';
+  f.tick();
+  const removal=f.events[2].client_payload;
+  assert.deepEqual(plain(removal.approval.attestations.map(({action,target})=>({action,target}))),
+    [{action:'withdraw',target:'observance-assembly-2027-friday-dinner'}]);
+  assert.deepEqual(plain(removal.document.observances),[plain(currentScope)]);
+  const pending='history-pending-private.json';
+  const receipt='history-live-'+removal.document.revision+'-private.json';
+  f.tick();
+  assert.equal(f.rootFiles.get(pending).state,'dispatch_accepted');
+  assert.equal(f.rootFiles.has(receipt),false);
+
+  f.serveNext();
+  f.showAssembly(false);
+  f.tick();
+  assert.equal(f.rootFiles.get(pending).state,'dispatch_accepted');
+  assert.equal(f.rootFiles.has(receipt),false);
+
+  f.showAssembly(true);
+  f.tick();f.tick();
+  assert.equal(f.rootFiles.get(pending).state,'verified_live');
+  assert.equal(f.rootFiles.get(receipt).digest,removal.approval.contentSha256);
+  assert.equal(f.rootFiles.get('history-bound-ledger-private.json').destinationSources[past.id].withdrawn,true);
+  assert.equal(f.events.length,3);
+  assert.equal(f.calls.mail.length,2);
+
+  const following=f.draft(dinner,{memberIndex:2,integrations:[editorialHistory(dinner)]});
+  f.route(following);f.serveNext();f.tick();
+  assert.equal(f.events.length,4);
+  assert.equal(f.rootFiles.get(pending).state,'verified_live');
+  assert.deepEqual(plain(f.signed().observances),[plain(currentScope)]);
+  assert.equal(f.calls.mail.length,2);
+});
+
 test('an Assembly proposal or recollection cannot make a plan or a duplicate Annals entry',()=>{
   for(const [subject,body,span,target] of [
     ['Assembly','Could Ken cook Friday dinner?','Could Ken cook Friday dinner?','friday-dinner'],
