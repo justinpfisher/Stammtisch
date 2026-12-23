@@ -322,10 +322,17 @@ function annalsLiveAssemblyEdition_(document){
 }
 
 function annalsVerifiedAssemblyScopes_(document,scopes){
-  var targets=scopes.map(function(scope){return AnnalsPublicDisplay.assemblyTarget(scope.target);}).filter(Boolean);
+  var targets=scopes.map(function(scope){
+    return {target:AnnalsPublicDisplay.assemblyTarget(scope.target),action:scope.action};
+  }).filter(function(scope){return scope.target;});
   if(!targets.length)return true;
   var current=annalsLiveAssemblyEdition_(document);
-  return !!current&&targets.every(function(target){return target.edition==='standing'||target.edition===current;});
+  // A signed removal can affect an earlier edition while the live page shows
+  // only the current programme. New material still needs its edition live.
+  return !!current&&targets.every(function(scope){
+    var edition=scope.target.edition;
+    return edition==='standing'||edition===current||(scope.action==='withdraw'&&edition<current);
+  });
 }
 
 function annalsMixedAssemblyLinks_(id,routed){
