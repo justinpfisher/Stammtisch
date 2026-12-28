@@ -6,8 +6,10 @@ deploys; the workflow is responsible for tests, git, Pages and state promotion.
 """
 import argparse
 import copy
+import hmac
 import importlib.util
 import json
+import os
 import pathlib
 import re
 import sys
@@ -322,7 +324,8 @@ def postyear_changes_only_new_deaths(existing, proposed, corrections):
     stripped = authority.preserve_recorded_rule_awards(existing, authority.apply_awarded_points(stripped, corrections))
     return public_material(stripped) == public_material(expected)
 
-def prepare(workbook, existing, confirmations, checked_at, allow_research=True, corrections=None, researcher=None):
+def prepare(workbook, existing, confirmations, checked_at, allow_research=True, corrections=None,
+            researcher=None, review_secret=None):
     corrections = corrections if corrections is not None else {"schemaVersion": 1, "corrections": []}
     authored = authority.validated_corrections(corrections)
     sheets = sheets_api_cells(workbook)
@@ -420,10 +423,11 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
             evidence = retained_evidence(member["id"], pick)
             if evidence:
                 known_sources[(pick["name"], pick["born"])] = evidence
-    to_append, missing, researched = [], 0, {}
+    to_append, missing, researched = [], [], {}
     for member_id, pick in newly_reported_deaths(existing, candidate):
+        report = (member_id, pick["id"], pick["name"], pick["born"], pick["dateOfPassing"])
         if not pick["dateOfPassing"]:
-            missing += 1  # Do not invent when the club learned of a passing.
+            missing.append((*report, "missing_discovery_date", None))
             continue
         identity = (pick["name"], pick["born"])
         evidence = known_sources.get(identity)
@@ -433,18 +437,26 @@ def prepare(workbook, existing, confirmations, checked_at, allow_research=True, 
                     pick["name"], pick["born"], pick["dateOfPassing"])
             evidence = researched[identity]
         if not evidence:
-            missing += 1
+            missing.append((*report, "missing_corroboration", None))
             continue
         if evidence["actualDeathDate"] > pick["dateOfPassing"]:
-            missing += 1
+            missing.append((*report, "discovery_precedes_death", evidence["actualDeathDate"]))
             continue
         if not retained_evidence(member_id, pick):
             to_append.append({"memberId":member_id, "name":pick["name"],
                               "born":pick["born"], **evidence})
             known_sources[identity] = evidence
     if missing:
-        return {"status":"review_required", "pending":missing, "publish":False,
-                "confirmationsAdded":0}, None, None
+        status = {"status": "review_required", "pending": len(missing),
+                  "publish": False, "confirmationsAdded": 0}
+        if review_secret:
+            # The public issue can compare the exact hold without exposing identities or dates.
+            identity = json.dumps(
+                ["col-corroboration-hold-v1", candidate["year"], sorted(missing, key=lambda item: item[:2])],
+                separators=(",", ":"),
+            )
+            status["reviewKey"] = hmac.digest(review_secret.encode(), identity.encode(), "sha256").hex()
+        return status, None, None
     combined = confirmations + to_append
     if to_append:
         candidate = importer.import_data(None, checked_at, combined, sheets=sheets)
@@ -548,7 +560,6 @@ def main():
         # Cached, already checked public sources are reusable; never call the
         # paid provider here. A missing/unreadable cache keeps the free path.
         try:
-            import os
             web = load_module("research-col-death-web.py", "col_web_evidence")
             state = web.read_state(args.web_research_state, os.environ["MONITOR_STATE_KEY"])
             researcher = lambda name, born, known: (
@@ -558,7 +569,8 @@ def main():
     try:
         result, data, combined = prepare(workbook, existing, confirmations, args.checked_at,
                                          allow_research=not args.disable_research,
-                                         corrections=corrections, researcher=researcher)
+                                         corrections=corrections, researcher=researcher,
+                                         review_secret=os.environ.get("MONITOR_STATE_KEY"))
     except Exception as exc:
         # No private names, values, formulas, dates, or source snippets in public
         # GitHub logs/issues. The failure label is a fixed, allowlisted code.

@@ -209,6 +209,23 @@ class SyncTests(unittest.TestCase):
             self.assertEqual(status["pending"], 1)
             self.assertIsNone(data)
             self.assertIsNone(confirmations)
+            self.assertNotIn("reviewKey", status)
+
+            def held(checked_at):
+                return sync.prepare(api_workbook(), previous, [], checked_at,
+                                    allow_research=False, review_secret="fictional-state-key")[0]
+
+            first = held("2026-10-07T22:00:00Z")
+            self.assertRegex(first["reviewKey"], r"^[0-9a-f]{64}$")
+            self.assertNotIn("Sample Person", json.dumps(first))
+            proposed["asOf"] = "2026-10-08"
+            proposed["members"][0]["picks"][0]["ageText"] = "98 years"
+            same = held("2026-10-08T22:00:00Z")
+            self.assertEqual(same["reviewKey"], first["reviewKey"])
+            proposed["members"][0]["picks"][0]["dateOfPassing"] = "2026-10-07"
+            changed = held("2026-10-08T22:00:00Z")
+            self.assertEqual(changed["pending"], first["pending"])
+            self.assertNotEqual(changed["reviewKey"], first["reviewKey"])
         finally:
             sync.importer.import_data = original
 
